@@ -202,14 +202,14 @@ def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, p
         base_col = shift_hue_within_palette(raw_mid, zone_group, frame_counter, tempo_mult, climax_level)
 
     # Witte knipper-FX ALLEEN op het allerheftigste climax-moment
-    if climax_level > 0.72 and not strobe_on:
-        base_col = lerp_color(base_col, c_dark, 0.72)
+    if climax_level > 0.45 and not strobe_on:
+        base_col = lerp_color(base_col, c_dark, 0.78)
         base_col = (int(base_col[0] * 0.42), int(base_col[1] * 0.42), int(base_col[2] * 0.42))
 
     # Directe, felle witte kick- & piek-doorbraak (niet meer geblokkeerd door strobe_on op kicks!)
     pixel_peak = smoothstep(max(0.0, (lum - 0.34) / 0.50))
-    kick_white = (kick_env * 0.85 * pixel_peak) if climax_level > 0.68 else 0.0
-    climax_white = (smoothstep(max(0.0, (climax_level - 0.70) / 0.30)) * (0.5 + 0.5 * pixel_peak)) if strobe_on else 0.0
+    kick_white = (kick_env * 0.95 * pixel_peak) if (climax_level > 0.40 or kick_env > 0.45) else 0.0
+    climax_white = (smoothstep(max(0.0, (climax_level - 0.45) / 0.45)) * (0.55 + 0.45 * pixel_peak)) if strobe_on else 0.0
     white_amount = min(1.0, max(kick_white, climax_white))
 
     if white_amount > 0.01:
