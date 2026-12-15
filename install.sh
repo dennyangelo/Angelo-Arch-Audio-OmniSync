@@ -116,6 +116,9 @@ echo "=== 6. Scripts, presets & Fish functie plaatsen ==="
 cp "$SCRIPT_DIR/govee_ledfx.py" "$HOME/govee_ledfx.py"
 cp "$SCRIPT_DIR/scripts/sync_openrgb_ids.py" "$HOME/sync_openrgb_ids.py"
 chmod +x "$HOME/sync_openrgb_ids.py"
+cp "$SCRIPT_DIR/scripts/sync_ledfx_presets.py" "$HOME/sync_ledfx_presets.py"
+chmod +x "$HOME/sync_ledfx_presets.py"
+python3 "$HOME/sync_ledfx_presets.py"
 
 if [ -f "$SCRIPT_DIR/scripts/route_yt_bus.sh" ]; then
     cp "$SCRIPT_DIR/scripts/route_yt_bus.sh" "$HOME/route_yt_bus.sh"

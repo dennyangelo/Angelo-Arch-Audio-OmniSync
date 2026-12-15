@@ -40,6 +40,7 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
     end
     sleep 0.8
     python3 ~/sync_openrgb_ids.py
+    python3 ~/sync_ledfx_presets.py
 
     echo "1. Lichten & LedFx resetten..."
     pkill -9 -f govee_ledfx.py 2>/dev/null
@@ -137,5 +138,12 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
         disown
     end
     
+    if contains -- --onlygovee $extra_flags
+        sleep 1.4
+        curl -s -X PUT "http://127.0.0.1:8888/api/scenes" -H "Content-Type: application/json" -d '{"id": "dennyangelo Only Govee H6125", "action": "activate"}' >/dev/null
+    else
+        sleep 1.4
+        curl -s -X PUT "http://127.0.0.1:8888/api/scenes" -H "Content-Type: application/json" -d '{"id": "dennyangelo Full Setup", "action": "activate"}' >/dev/null
+    end
     echo "Klaar! Modus: $mode (noleds: $noleds $color_arg)"
 end

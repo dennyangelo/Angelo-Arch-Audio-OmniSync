@@ -1,53 +1,53 @@
 {
-  "pro-gaming-keyboard": {
-    "config": {
-      "advanced": true,
-      "background_brightness": 1.0,
-      "background_color": "#443333",
-      "blur": 0.0,
-      "brightness": 1.0,
-      "diag": true,
-      "flip": false,
-      "mirror": false,
-      "rgb_mix": 0
+    "dennyangelo pro-gaming-keyboard": {
+        "config": {
+            "advanced": true,
+            "background_brightness": 1.0,
+            "background_color": "#443333",
+            "blur": 0.0,
+            "brightness": 1.0,
+            "diag": true,
+            "flip": false,
+            "mirror": false,
+            "rgb_mix": 0
+        },
+        "name": "Spectrum",
+        "type": "spectrum"
     },
-    "name": "Spectrum",
-    "type": "spectrum"
-  },
-  "g502-x-plus": {
-    "config": {
-      "advanced": true,
-      "background_brightness": 1.0,
-      "background_color": "#352e2e",
-      "blur": 2.3,
-      "brightness": 0.69,
-      "decay": 0.32,
-      "diag": false,
-      "fix_hues": true,
-      "flip": false,
-      "frequency_range": "Bass",
-      "gradient": "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(255, 120, 0) 14%, rgb(255, 200, 0) 28%, rgb(0, 255, 0) 42%, rgb(0, 199, 140) 56%, rgb(0, 0, 255) 70%, rgb(128, 0, 128) 84%, rgb(255, 0, 178) 98%)",
-      "gradient_roll": 10.0,
-      "mirror": true,
-      "multiplier": 0.57
+    "dennyangelo g502-x-plus": {
+        "config": {
+            "advanced": true,
+            "background_brightness": 1.0,
+            "background_color": "#352e2e",
+            "blur": 2.3,
+            "brightness": 0.69,
+            "decay": 0.32,
+            "diag": false,
+            "fix_hues": true,
+            "flip": false,
+            "frequency_range": "Bass",
+            "gradient": "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(255, 120, 0) 14%, rgb(255, 200, 0) 28%, rgb(0, 255, 0) 42%, rgb(0, 199, 140) 56%, rgb(0, 0, 255) 70%, rgb(128, 0, 128) 84%, rgb(255, 0, 178) 98%)",
+            "gradient_roll": 10.0,
+            "mirror": true,
+            "multiplier": 0.57
+        },
+        "name": "Blade Power+",
+        "type": "blade_power_plus"
     },
-    "name": "Blade Power+",
-    "type": "blade_power_plus"
-  },
-  "asrock-b650m-pro-rs": {},
-  "govee-h6125": {
-    "config": {
-      "advanced": true,
-      "background_brightness": 0.0,
-      "background_color": "#000000",
-      "blur": 0.0,
-      "brightness": 1.0,
-      "diag": true,
-      "flip": false,
-      "mirror": false,
-      "rgb_mix": 5
-    },
-    "name": "Spectrum",
-    "type": "spectrum"
-  }
+    "dennyangelo asrock-b650m-pro-rs": {},
+    "dennyangelo govee-h6125": {
+        "config": {
+            "advanced": true,
+            "background_brightness": 0.0,
+            "background_color": "#000000",
+            "blur": 0.0,
+            "brightness": 1.0,
+            "diag": true,
+            "flip": false,
+            "mirror": false,
+            "rgb_mix": 5
+        },
+        "name": "Spectrum",
+        "type": "spectrum"
+    }
 }
