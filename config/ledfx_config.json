@@ -1017,8 +1017,8 @@
       "segments": [
         [
           "pro-gaming-keyboard",
-          1,
-          92,
+          0,
+          91,
           false
         ]
       ]
@@ -1039,18 +1039,18 @@
         "rotate": 0,
         "rows": 1,
         "transition_mode": "Add",
-        "transition_time": 0.4
+        "transition_time": 0.75
       },
       "effect": {
         "config": {
           "advanced": true,
           "background_brightness": 0.0,
           "background_color": "#000000",
-          "beat_decay": 0.48,
-          "blur": 2.3,
+          "beat_decay": 0.68,
+          "blur": 4.0,
           "brightness": 1.0,
           "color": "#ffb200",
-          "decay": 0.32,
+          "decay": 0.65,
           "diag": false,
           "fix_hues": true,
           "flip": false,
@@ -1059,7 +1059,7 @@
           "gradient_roll": 3.62,
           "mirror": true,
           "multiplier": 0.57,
-          "threshold": 0.08
+          "threshold": 0.03
         },
         "type": "blade_power_plus"
       },
