@@ -21,6 +21,12 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
         return 0
     end
     
+    # Zorg dat OpenRGB SDK Server op poort 6742 draait (ook na USB re-plug)
+    if not ss -tln 2>/dev/null | grep -q ":6742"
+        nohup openrgb --server --server-port 6742 --startminimized >/dev/null 2>&1 &
+        sleep 1.8
+    end
+
     echo "1. Lichten & LedFx resetten..."
     pkill -9 -f govee_ledfx.py 2>/dev/null
     pkill -9 -f ledfx 2>/dev/null
