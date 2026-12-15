@@ -231,6 +231,15 @@ def build_mouse_gradient(hex_dark, hex_mid, climax_level):
         return f"linear-gradient(90deg, {hex_mid} 0%, #ffffff 45%, {hex_dark} 75%, #ffffff 100%)"
     return f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 55%, #ffffff 100%)"
 
+def wait_and_sync_ledfx_devices(tempo_mult=1.0, climax_level=0.0):
+    for _ in range(30):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=0.3)
+            break
+        except Exception:
+            time.sleep(0.25)
+    sync_ledfx_devices_color(tempo_mult, climax_level)
+
 def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
     stock_file = os.path.expanduser("~/ledfx_stock.json")
     base = "http://" + "127.0.0.1" + ":8888/api/virtuals"
@@ -343,7 +352,7 @@ async def turn_off_strip():
 
 async def main():
     start_real_audio_monitor()
-    sync_ledfx_devices_color(1.0, 0.0)
+    wait_and_sync_ledfx_devices(1.0, 0.0)
 
     if "--off" in sys.argv:
         await turn_off_strip()
