@@ -46,20 +46,18 @@
       "rgb_mix": 0
     }
   },
-  "pro-gaming-keyboard-logo": {
-    "type": "wavelength",
+  "philips-ambilight-tv": {
     "config": {
       "advanced": true,
-      "background_brightness": 0.32,
-      "background_color": "#480c82",
+      "background_brightness": 0.0,
+      "background_color": "#000000",
       "blur": 0.0,
       "brightness": 1.0,
       "diag": true,
       "flip": false,
-      "gradient": "linear-gradient(90deg, #480c82 0%, #a82dff 55%, #ffffff 92%, #480c82 100%)",
-      "gradient_roll": 2.4,
       "mirror": false,
-      "rgb_mix": 0
-    }
+      "rgb_mix": 5
+    },
+    "type": "spectrum"
   }
 }
