@@ -166,10 +166,13 @@ def is_custom_ui_effect():
         virts = data.get("virtuals", {})
         items = virts.values() if isinstance(virts, dict) else virts
         for v in items:
+            if not v.get("active", True):
+                continue
             name = (v.get("id", "") + " " + v.get("config", {}).get("name", "")).lower()
-            if "govee" in name:
+            if any(k in name for k in ("govee", "pro", "key", "g502", "mouse")):
                 etype = (v.get("effect") or {}).get("type", "")
-                return bool(etype) and etype.lower() != "dennyangelo"
+                if etype and etype.lower() != "dennyangelo":
+                    return True
     except Exception:
         pass
     return False
@@ -424,7 +427,7 @@ async def main():
                         dt = min(0.1, max(0.001, now - last_frame_time))
                         last_frame_time = now
                         frame_counter += 1
-                        if frame_counter % 60 == 1:
+                        if frame_counter % 15 == 1:
                             map_to_govee_palette.passthrough = is_custom_ui_effect()
 
                         raw_count = max(1, (len(latest_data) - 10) // 3)
