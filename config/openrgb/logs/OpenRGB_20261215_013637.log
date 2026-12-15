@@ -1,0 +1,190 @@
+    OpenRGB v1.1
+    Commit:  from 
+    Launched: 20261215_013637
+====================================================================================================
+
+[0         ][Info   ][ProfileManager] Found file: White Dim.json attempting to validate header
+[0         ][Info   ][ProfileManager] Found file: Sine RGB.json attempting to validate header
+[1         ][Info   ][ProfileManager] Found file: Sync.json attempting to validate header
+[2         ][Info   ][ProfileManager] Found file: White Dim.json attempting to validate header
+[2         ][Info   ][ProfileManager] Found file: Sine RGB.json attempting to validate header
+[2         ][Info   ][ProfileManager] Found file: Sync.json attempting to validate header
+[3         ][Info   ][NetworkClient] Connection attempt failed
+[56        ][Info   ]------------------------------------------------------
+[56        ][Info   ]|               Start device detection               |
+[56        ][Info   ]------------------------------------------------------
+[63        ][Info   ]------------------------------------------------------
+[63        ][Info   ]|             Detecting I2C interfaces               |
+[64        ][Info   ]------------------------------------------------------
+[64        ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 2 at 0b00 (/dev/i2c-3) Device 1022:790B Subsystem: 1849:790B
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 3 (/dev/i2c-20) Device 1002:164E Subsystem: 1849:364E
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 3 (/dev/i2c-10) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 2 (/dev/i2c-19) Device 1002:164E Subsystem: 1849:364E
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 3 (/dev/i2c-17) Device 1002:164E Subsystem: 1849:364E
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 1 (/dev/i2c-8) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 1 (/dev/i2c-15) Device 1002:164E Subsystem: 1849:364E
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU SMU 1 (/dev/i2c-6) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 2 (/dev/i2c-13) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 1 at 0b20 (/dev/i2c-4) Device 1022:790B Subsystem: 1849:790B
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 0 (/dev/i2c-11) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 0 at 0b00 (/dev/i2c-2) Device 1022:790B Subsystem: 1849:790B
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 1 (/dev/i2c-18) Device 1002:164E Subsystem: 1849:364E
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 2 (/dev/i2c-9) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 2 (/dev/i2c-16) Device 1002:164E Subsystem: 1849:364E
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 0 (/dev/i2c-7) Device 1002:744C Subsystem: 1EAE:7901
+[64        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 0 (/dev/i2c-14) Device 1002:164E Subsystem: 1849:364E
+[65        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU SMU 0 (/dev/i2c-5) Device 1002:744C Subsystem: 1EAE:7901
+[65        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 1 (/dev/i2c-12) Device 1002:744C Subsystem: 1EAE:7901
+[65        ][Info   ]------------------------------------------------------
+[65        ][Info   ]|               Detecting I2C devices                |
+[65        ][Info   ]------------------------------------------------------
+[717       ][Info   ]------------------------------------------------------
+[717       ][Info   ]|            Detecting I2C DRAM modules              |
+[717       ][Info   ]------------------------------------------------------
+[1797      ][Info   ][DetectionManager] Detected occupied slot 2, bus 11, type DDR5
+[2815      ][Info   ][DetectionManager] Detected occupied slot 4, bus 11, type DDR5
+[2832      ][Info   ]------------------------------------------------------
+[2832      ][Info   ]|               Detecting I2C PCI devices            |
+[2833      ][Info   ]------------------------------------------------------
+[2835      ][Info   ]------------------------------------------------------
+[2835      ][Info   ]|               Detecting HID devices                |
+[2835      ][Info   ]------------------------------------------------------
+[2946      ][Info   ][LogitechHID++ PRO Gaming Keyboard] RGB feature page=0x8070 V5 cluster_count=2
+[2950      ][Info   ][LogitechHID++ PRO Gaming Keyboard] Cluster 0: location=0x0001 effects=6
+[2954      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 00 00 00 00 00 00 00 00]
+[2958      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 1: id=0x0001 caps=0x0005 default_period=0ms [raw 00 01 00 01 00 05 00 00]
+[2962      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 2: id=0x000A caps=0xC001 default_period=992ms [raw 00 02 00 0A C0 01 03 E0]
+[2966      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 3: id=0x0003 caps=0xC001 default_period=992ms [raw 00 03 00 03 C0 01 03 E0]
+[2970      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 4: id=0x0004 caps=0xDCE1 default_period=30ms [raw 00 04 00 04 DC E1 00 1E]
+[2974      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 5: id=0x0005 caps=0x0000 default_period=0ms [raw 00 05 00 05 00 00 00 00]
+[2978      ][Info   ][LogitechHID++ PRO Gaming Keyboard] Cluster 1: location=0x0002 effects=4
+[2982      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 01 00 00 00 00 00 00 00]
+[2986      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 1: id=0x0001 caps=0x0005 default_period=0ms [raw 01 01 00 01 00 05 00 00]
+[2990      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 2: id=0x000A caps=0xC001 default_period=992ms [raw 01 02 00 0A C0 01 03 E0]
+[2994      ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 3: id=0x0003 caps=0xC001 default_period=992ms [raw 01 03 00 03 C0 01 03 E0]
+[3002      ][Info   ][LogitechHID++ PRO Gaming Keyboard] Feature 0x8080 V2 not previously observed, tripwire for version-gated behavior
+[3078      ][Info   ][KLM] Created new Tenkeyless ISO QWERTY with 6 rows and 17 columns containing 88 keys
+[3078      ][Info   ][PRO Gaming Keyboard] Registering RGB controller (device 34314713)
+[3078      ][Info   ][DetectionManager] Registering RGB controller PRO Gaming Keyboard
+[4225      ][Info   ]Count of connected devices to C547: 1
+[4225      ][Info   ]Faking a reconnect to get device list
+[4228      ][Info   ]Connected Device Index 0:	VirtualID=4099		10 01 41 11 72 99 40
+[4229      ][Info   ]Connected Device Index 1:	VirtualID=0000		10 FF 80 02 00 00 00
+[4229      ][Info   ][Logitech receiver C547 @ /dev/hidraw5] 1 paired device(s)
+[4237      ][Info   ][Logitech receiver C547] slot=1 PID=4099 'G502 X PLUS' is device E634F4A7
+[10720     ][Info   ][Logitech receiver watcher @ /dev/hidraw5] Watching for connection events
+[10745     ][Info   ][DetectionManager] Registering RGB controller ASRock B650M Pro RS
+[10833     ][Info   ]------------------------------------------------------
+[10833     ][Info   ]|            Detecting libusb HID devices            |
+[10833     ][Info   ]------------------------------------------------------
+[11009     ][Info   ]------------------------------------------------------
+[11009     ][Info   ]|              Detecting other devices               |
+[11009     ][Info   ]------------------------------------------------------
+[11024     ][Info   ]------------------------------------------------------
+[11024     ][Info   ]|                Detection completed                 |
+[11024     ][Info   ]------------------------------------------------------
+[11041     ][Info   ][OpenRGBEffectsPlugin] version 1.1+ (git5) (64928a4bccd1efdd05b366de38601c96b6bd59d7), build date 2026-10-28 08:18:00 -0500
+[11041     ][Info   ][OpenRGBEffectsPlugin] 58 effects registered
+[146329    ][Info   ][Logitech receiver watcher @ /dev/hidraw5] index=0x01 connected, building it
+[146620    ][Info   ][LogitechHID++ G502 X PLUS] Feature 0x8071 V2 not previously observed, tripwire for version-gated behavior
+[146626    ][Info   ][LogitechHID++ G502 X PLUS] RGBEffects 0x8071 V2 GetInfo: zones=1 extCaps=0x0033 effectBlocks=4 supportedClusterIdx=5
+[146632    ][Info   ][LogitechHID++ G502 X PLUS] Cluster 0: location=0x0001 effects=4
+[146638    ][Info   ][LogitechHID++ G502 X PLUS]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 00 00 00 00 00 00 00 00]
+[146644    ][Info   ][LogitechHID++ G502 X PLUS]   Effect 1: id=0x0001 caps=0x0000 default_period=0ms [raw 00 01 00 01 00 00 00 00]
+[146650    ][Info   ][LogitechHID++ G502 X PLUS]   Effect 2: id=0x000A caps=0xC001 default_period=7691ms [raw 00 02 00 0A C0 01 1E 0B]
+[146656    ][Info   ][LogitechHID++ G502 X PLUS]   Effect 3: id=0x0003 caps=0xC005 default_period=992ms [raw 00 03 00 03 C0 05 03 E0]
+[146662    ][Info   ][LogitechHID++ G502 X PLUS] Effect cards present: template bytes = 0x20 0x64 (card firmware_id=0x0001, full data[0..15] = FF 00 01 00 00 00 00 00 01 00 20 64 00 00 00 00)
+[146752    ][Info   ][G502 X PLUS] Connected, registering RGB controller
+[146752    ][Info   ][DetectionManager] Registering RGB controller G502 X PLUS
+[2503659   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[2939138   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[2954583   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[2972300   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[2986978   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[3001238   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[3013779   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[3104821   ][Info   ]------------------------------------------------------
+[3104821   ][Info   ]|               Start device detection               |
+[3104821   ][Info   ]------------------------------------------------------
+[3104829   ][Info   ]------------------------------------------------------
+[3104829   ][Info   ]|             Detecting I2C interfaces               |
+[3104829   ][Info   ]------------------------------------------------------
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 2 at 0b00 (/dev/i2c-3) Device 1022:790B Subsystem: 1849:790B
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 3 (/dev/i2c-20) Device 1002:164E Subsystem: 1849:364E
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 3 (/dev/i2c-10) Device 1002:744C Subsystem: 1EAE:7901
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 2 (/dev/i2c-19) Device 1002:164E Subsystem: 1849:364E
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 3 (/dev/i2c-17) Device 1002:164E Subsystem: 1849:364E
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 1 (/dev/i2c-8) Device 1002:744C Subsystem: 1EAE:7901
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 1 (/dev/i2c-15) Device 1002:164E Subsystem: 1849:364E
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU SMU 1 (/dev/i2c-6) Device 1002:744C Subsystem: 1EAE:7901
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 2 (/dev/i2c-13) Device 1002:744C Subsystem: 1EAE:7901
+[3104829   ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 1 at 0b20 (/dev/i2c-4) Device 1022:790B Subsystem: 1849:790B
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 0 (/dev/i2c-11) Device 1002:744C Subsystem: 1EAE:7901
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 0 at 0b00 (/dev/i2c-2) Device 1022:790B Subsystem: 1849:790B
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 1 (/dev/i2c-18) Device 1002:164E Subsystem: 1849:364E
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 2 (/dev/i2c-9) Device 1002:744C Subsystem: 1EAE:7901
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 2 (/dev/i2c-16) Device 1002:164E Subsystem: 1849:364E
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 0 (/dev/i2c-7) Device 1002:744C Subsystem: 1EAE:7901
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 0 (/dev/i2c-14) Device 1002:164E Subsystem: 1849:364E
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU SMU 0 (/dev/i2c-5) Device 1002:744C Subsystem: 1EAE:7901
+[3104830   ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 1 (/dev/i2c-12) Device 1002:744C Subsystem: 1EAE:7901
+[3104830   ][Info   ]------------------------------------------------------
+[3104830   ][Info   ]|               Detecting I2C devices                |
+[3104830   ][Info   ]------------------------------------------------------
+[3105492   ][Info   ]------------------------------------------------------
+[3105492   ][Info   ]|            Detecting I2C DRAM modules              |
+[3105492   ][Info   ]------------------------------------------------------
+[3105611   ][Info   ][DetectionManager] Detected occupied slot 2, bus 11, type DDR5
+[3105616   ][Info   ][DetectionManager] Detected occupied slot 4, bus 11, type DDR5
+[3105636   ][Info   ]------------------------------------------------------
+[3105636   ][Info   ]|               Detecting I2C PCI devices            |
+[3105636   ][Info   ]------------------------------------------------------
+[3105638   ][Info   ]------------------------------------------------------
+[3105638   ][Info   ]|               Detecting HID devices                |
+[3105638   ][Info   ]------------------------------------------------------
+[3105747   ][Info   ][LogitechHID++ PRO Gaming Keyboard] RGB feature page=0x8070 V5 cluster_count=2
+[3105751   ][Info   ][LogitechHID++ PRO Gaming Keyboard] Cluster 0: location=0x0001 effects=6
+[3105755   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 00 00 00 00 00 00 00 00]
+[3105759   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 1: id=0x0001 caps=0x0005 default_period=0ms [raw 00 01 00 01 00 05 00 00]
+[3105763   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 2: id=0x000A caps=0xC001 default_period=992ms [raw 00 02 00 0A C0 01 03 E0]
+[3105767   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 3: id=0x0003 caps=0xC001 default_period=992ms [raw 00 03 00 03 C0 01 03 E0]
+[3105771   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 4: id=0x0004 caps=0xDCE1 default_period=30ms [raw 00 04 00 04 DC E1 00 1E]
+[3105775   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 5: id=0x0005 caps=0x0000 default_period=0ms [raw 00 05 00 05 00 00 00 00]
+[3105779   ][Info   ][LogitechHID++ PRO Gaming Keyboard] Cluster 1: location=0x0002 effects=4
+[3105783   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 01 00 00 00 00 00 00 00]
+[3105787   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 1: id=0x0001 caps=0x0005 default_period=0ms [raw 01 01 00 01 00 05 00 00]
+[3105791   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 2: id=0x000A caps=0xC001 default_period=992ms [raw 01 02 00 0A C0 01 03 E0]
+[3105795   ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 3: id=0x0003 caps=0xC001 default_period=992ms [raw 01 03 00 03 C0 01 03 E0]
+[3105803   ][Info   ][LogitechHID++ PRO Gaming Keyboard] Feature 0x8080 V2 not previously observed, tripwire for version-gated behavior
+[3105879   ][Info   ][KLM] Created new Tenkeyless ISO QWERTY with 6 rows and 17 columns containing 88 keys
+[3105879   ][Info   ][PRO Gaming Keyboard] Registering RGB controller (device 34314713)
+[3105879   ][Info   ][DetectionManager] Registering RGB controller PRO Gaming Keyboard
+[3106632   ][Info   ]Count of connected devices to C547: 1
+[3106632   ][Info   ]Faking a reconnect to get device list
+[3106635   ][Info   ][Logitech receiver watcher @ /dev/hidraw5] index=0x01 connected, building it
+[3106635   ][Info   ]Connected Device Index 0:	VirtualID=4099		10 01 41 11 32 99 40
+[3106636   ][Info   ]Connected Device Index 1:	VirtualID=0000		10 FF 80 02 00 00 00
+[3106636   ][Info   ][Logitech receiver C547 @ /dev/hidraw5] 1 paired device(s)
+[3106653   ][Info   ][Logitech receiver C547] slot=1 PID=4099 'G502 X PLUS' is device E634F4A7
+[3107181   ][Info   ][LogitechHID++ G502 X PLUS] Feature 0x8071 V2 not previously observed, tripwire for version-gated behavior
+[3107189   ][Info   ][LogitechHID++ G502 X PLUS] RGBEffects 0x8071 V2 GetInfo: zones=1 extCaps=0x0033 effectBlocks=4 supportedClusterIdx=5
+[3107199   ][Info   ][LogitechHID++ G502 X PLUS] Cluster 0: location=0x0001 effects=4
+[3107209   ][Info   ][LogitechHID++ G502 X PLUS]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 00 00 00 00 00 00 00 00]
+[3107219   ][Info   ][LogitechHID++ G502 X PLUS]   Effect 1: id=0x0001 caps=0x0000 default_period=0ms [raw 00 01 00 01 00 00 00 00]
+[3107230   ][Info   ][LogitechHID++ G502 X PLUS]   Effect 2: id=0x000A caps=0xC001 default_period=7691ms [raw 00 02 00 0A C0 01 1E 0B]
+[3107240   ][Info   ][LogitechHID++ G502 X PLUS]   Effect 3: id=0x0003 caps=0xC005 default_period=992ms [raw 00 03 00 03 C0 05 03 E0]
+[3107250   ][Info   ][LogitechHID++ G502 X PLUS] Effect cards present: template bytes = 0x20 0x64 (card firmware_id=0x0001, full data[0..15] = FF 00 01 00 00 00 00 00 01 00 20 64 00 00 00 00)
+[3107376   ][Info   ][G502 X PLUS] Registering RGB controller (device E634F4A7)
+[3107376   ][Info   ][DetectionManager] Registering RGB controller G502 X PLUS
+[3107403   ][Info   ][DetectionManager] Registering RGB controller ASRock B650M Pro RS
+[3107492   ][Info   ]------------------------------------------------------
+[3107492   ][Info   ]|            Detecting libusb HID devices            |
+[3107492   ][Info   ]------------------------------------------------------
+[3107661   ][Info   ]------------------------------------------------------
+[3107661   ][Info   ]|              Detecting other devices               |
+[3107661   ][Info   ]------------------------------------------------------
+[3107668   ][Info   ]------------------------------------------------------
+[3107668   ][Info   ]|                Detection completed                 |
+[3107668   ][Info   ]------------------------------------------------------
+[3181847   ][Info   ][OpenRGBEffectsPlugin] Unloading
+[3181855   ][Info   ][DetectionManager] Cleaning up detected devices

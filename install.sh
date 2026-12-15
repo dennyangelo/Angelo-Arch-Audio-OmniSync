@@ -117,7 +117,12 @@ fi
 mkdir -p "$HOME/.config/fish/functions"
 cp "$SCRIPT_DIR/fish/angelo.fish" "$HOME/.config/fish/functions/angelo.fish"
 
-echo "=== 7. OpenRGB SDK autostart voorbereiden ==="
+if [ -d "$SCRIPT_DIR/config/openrgb" ] && [ "$(ls -A "$SCRIPT_DIR/config/openrgb" 2>/dev/null)" ]; then
+    mkdir -p "$HOME/.config/OpenRGB"
+    cp -r "$SCRIPT_DIR/config/openrgb/"* "$HOME/.config/OpenRGB/"
+fi
+
+echo "=== 7. OpenRGB SDK autostart voorbereiden ===" 
 mkdir -p "$HOME/.config/autostart"
 printf "%s\n" "[Desktop Entry]" "Type=Application" "Name=OpenRGB SDK Server" "Exec=openrgb --server --server-port 6742 --startminimized" "X-GNOME-Autostart-enabled=true" > "$HOME/.config/autostart/openrgb-sdk.desktop"
 

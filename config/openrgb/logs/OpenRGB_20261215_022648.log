@@ -1,0 +1,687 @@
+    OpenRGB v1.1
+    Commit:  from 
+    Launched: 20261215_022648
+====================================================================================================
+
+[0         ][Info   ][ProfileManager] Found file: White Dim.json attempting to validate header
+[1         ][Info   ][ProfileManager] Found file: Sine RGB.json attempting to validate header
+[1         ][Info   ][ProfileManager] Found file: Sync.json attempting to validate header
+[1         ][Info   ][ProfileManager] Found file: White Dim.json attempting to validate header
+[1         ][Info   ][ProfileManager] Found file: Sine RGB.json attempting to validate header
+[2         ][Info   ][ProfileManager] Found file: Sync.json attempting to validate header
+[2         ][Info   ][NetworkServer] Network connection thread started on port 6742
+[4         ][Info   ]------------------------------------------------------
+[4         ][Info   ]|               Start device detection               |
+[4         ][Info   ]------------------------------------------------------
+[12        ][Info   ]------------------------------------------------------
+[12        ][Info   ]|             Detecting I2C interfaces               |
+[12        ][Info   ]------------------------------------------------------
+[12        ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 2 at 0b00 (/dev/i2c-3) Device 1022:790B Subsystem: 1849:790B
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 3 (/dev/i2c-20) Device 1002:164E Subsystem: 1849:364E
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 3 (/dev/i2c-10) Device 1002:744C Subsystem: 1EAE:7901
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 2 (/dev/i2c-19) Device 1002:164E Subsystem: 1849:364E
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 3 (/dev/i2c-17) Device 1002:164E Subsystem: 1849:364E
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 1 (/dev/i2c-8) Device 1002:744C Subsystem: 1EAE:7901
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 1 (/dev/i2c-15) Device 1002:164E Subsystem: 1849:364E
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU SMU 1 (/dev/i2c-6) Device 1002:744C Subsystem: 1EAE:7901
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 2 (/dev/i2c-13) Device 1002:744C Subsystem: 1EAE:7901
+[12        ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 1 at 0b20 (/dev/i2c-4) Device 1022:790B Subsystem: 1849:790B
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 0 (/dev/i2c-11) Device 1002:744C Subsystem: 1EAE:7901
+[12        ][Info   ][DetectionManager] Registering I2C interface: SMBus PIIX4 adapter port 0 at 0b00 (/dev/i2c-2) Device 1022:790B Subsystem: 1849:790B
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 1 (/dev/i2c-18) Device 1002:164E Subsystem: 1849:364E
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 2 (/dev/i2c-9) Device 1002:744C Subsystem: 1EAE:7901
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 2 (/dev/i2c-16) Device 1002:164E Subsystem: 1849:364E
+[12        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 0 (/dev/i2c-7) Device 1002:744C Subsystem: 1EAE:7901
+[13        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM i2c hw bus 0 (/dev/i2c-14) Device 1002:164E Subsystem: 1849:364E
+[13        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU SMU 0 (/dev/i2c-5) Device 1002:744C Subsystem: 1EAE:7901
+[13        ][Info   ][DetectionManager] Registering I2C interface: AMDGPU DM aux hw bus 1 (/dev/i2c-12) Device 1002:744C Subsystem: 1EAE:7901
+[13        ][Info   ]------------------------------------------------------
+[13        ][Info   ]|               Detecting I2C devices                |
+[13        ][Info   ]------------------------------------------------------
+[668       ][Info   ]------------------------------------------------------
+[668       ][Info   ]|            Detecting I2C DRAM modules              |
+[668       ][Info   ]------------------------------------------------------
+[792       ][Info   ][DetectionManager] Detected occupied slot 2, bus 11, type DDR5
+[797       ][Info   ][DetectionManager] Detected occupied slot 4, bus 11, type DDR5
+[815       ][Info   ]------------------------------------------------------
+[815       ][Info   ]|               Detecting I2C PCI devices            |
+[815       ][Info   ]------------------------------------------------------
+[817       ][Info   ]------------------------------------------------------
+[817       ][Info   ]|               Detecting HID devices                |
+[817       ][Info   ]------------------------------------------------------
+[928       ][Info   ][LogitechHID++ PRO Gaming Keyboard] RGB feature page=0x8070 V5 cluster_count=2
+[932       ][Info   ][LogitechHID++ PRO Gaming Keyboard] Cluster 0: location=0x0001 effects=6
+[936       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 00 00 00 00 00 00 00 00]
+[940       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 1: id=0x0001 caps=0x0005 default_period=0ms [raw 00 01 00 01 00 05 00 00]
+[944       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 2: id=0x000A caps=0xC001 default_period=992ms [raw 00 02 00 0A C0 01 03 E0]
+[948       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 3: id=0x0003 caps=0xC001 default_period=992ms [raw 00 03 00 03 C0 01 03 E0]
+[952       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 4: id=0x0004 caps=0xDCE1 default_period=30ms [raw 00 04 00 04 DC E1 00 1E]
+[956       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 5: id=0x0005 caps=0x0000 default_period=0ms [raw 00 05 00 05 00 00 00 00]
+[960       ][Info   ][LogitechHID++ PRO Gaming Keyboard] Cluster 1: location=0x0002 effects=4
+[964       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 01 00 00 00 00 00 00 00]
+[968       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 1: id=0x0001 caps=0x0005 default_period=0ms [raw 01 01 00 01 00 05 00 00]
+[972       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 2: id=0x000A caps=0xC001 default_period=992ms [raw 01 02 00 0A C0 01 03 E0]
+[976       ][Info   ][LogitechHID++ PRO Gaming Keyboard]   Effect 3: id=0x0003 caps=0xC001 default_period=992ms [raw 01 03 00 03 C0 01 03 E0]
+[984       ][Info   ][LogitechHID++ PRO Gaming Keyboard] Feature 0x8080 V2 not previously observed, tripwire for version-gated behavior
+[1060      ][Info   ][KLM] Created new Tenkeyless ISO QWERTY with 6 rows and 17 columns containing 88 keys
+[1060      ][Info   ][PRO Gaming Keyboard] Registering RGB controller (device 34314713)
+[1060      ][Info   ][DetectionManager] Registering RGB controller PRO Gaming Keyboard
+[1810      ][Info   ]Count of connected devices to C547: 1
+[1811      ][Info   ]Faking a reconnect to get device list
+[1813      ][Info   ]Connected Device Index 0:	VirtualID=4099		10 01 41 11 32 99 40
+[1814      ][Info   ]Connected Device Index 1:	VirtualID=0000		10 FF 80 02 00 00 00
+[1814      ][Info   ][Logitech receiver C547 @ /dev/hidraw5] 1 paired device(s)
+[1823      ][Info   ][Logitech receiver C547] slot=1 PID=4099 'G502 X PLUS' is device E634F4A7
+[2029      ][Info   ][LogitechHID++ G502 X PLUS] Feature 0x8071 V2 not previously observed, tripwire for version-gated behavior
+[2034      ][Info   ][LogitechHID++ G502 X PLUS] RGBEffects 0x8071 V2 GetInfo: zones=1 extCaps=0x0033 effectBlocks=4 supportedClusterIdx=5
+[2038      ][Info   ][LogitechHID++ G502 X PLUS] Cluster 0: location=0x0001 effects=4
+[2043      ][Info   ][LogitechHID++ G502 X PLUS]   Effect 0: id=0x0000 caps=0x0000 default_period=0ms [raw 00 00 00 00 00 00 00 00]
+[2049      ][Info   ][LogitechHID++ G502 X PLUS]   Effect 1: id=0x0001 caps=0x0000 default_period=0ms [raw 00 01 00 01 00 00 00 00]
+[2054      ][Info   ][LogitechHID++ G502 X PLUS]   Effect 2: id=0x000A caps=0xC001 default_period=7691ms [raw 00 02 00 0A C0 01 1E 0B]
+[2060      ][Info   ][LogitechHID++ G502 X PLUS]   Effect 3: id=0x0003 caps=0xC005 default_period=992ms [raw 00 03 00 03 C0 05 03 E0]
+[2064      ][Info   ][LogitechHID++ G502 X PLUS] Effect cards present: template bytes = 0x20 0x64 (card firmware_id=0x0001, full data[0..15] = FF 00 01 00 00 00 00 00 01 00 20 64 00 00 00 00)
+[2156      ][Info   ][Logitech receiver watcher @ /dev/hidraw5] Watching for connection events
+[2156      ][Info   ][G502 X PLUS] Registering RGB controller (device E634F4A7)
+[2156      ][Info   ][DetectionManager] Registering RGB controller G502 X PLUS
+[2181      ][Info   ][DetectionManager] Registering RGB controller ASRock B650M Pro RS
+[2270      ][Info   ]------------------------------------------------------
+[2271      ][Info   ]|            Detecting libusb HID devices            |
+[2271      ][Info   ]------------------------------------------------------
+[2446      ][Info   ]------------------------------------------------------
+[2446      ][Info   ]|              Detecting other devices               |
+[2446      ][Info   ]------------------------------------------------------
+[2459      ][Info   ]------------------------------------------------------
+[2459      ][Info   ]|                Detection completed                 |
+[2459      ][Info   ]------------------------------------------------------
+[2466      ][Info   ][OpenRGBEffectsPlugin] version 1.1+ (git5) (64928a4bccd1efdd05b366de38601c96b6bd59d7), build date 2026-10-28 08:18:00 -0500
+[2466      ][Info   ][OpenRGBEffectsPlugin] 58 effects registered
+[2836      ][Info   ][NetworkServer] Network server started
+[2842      ][Info   ][NetworkServer] Network server started
+[10964     ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[10964     ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[10964     ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[10964     ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[94763     ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[99895     ][Info   ][NetworkServer] Network server started
+[100984    ][Info   ][NetworkServer] Network server started
+[225672    ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[225672    ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[225672    ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[225672    ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[234509    ][Info   ][NetworkServer] Network server started
+[234515    ][Info   ][NetworkServer] Network server started
+[2733566   ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[22811138  ][Info   ][LogitechHID++ G502 X PLUS] SW control claimed after reconnect (attempt 1/6)
+[26275666  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26275666  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26275666  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26275666  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26277483  ][Info   ][NetworkServer] Network server started
+[26277489  ][Info   ][NetworkServer] Network server started
+[26349250  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26349250  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26349250  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26349250  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26351073  ][Info   ][NetworkServer] Network server started
+[26351078  ][Info   ][NetworkServer] Network server started
+[26457160  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26457161  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26457160  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26457161  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26459002  ][Info   ][NetworkServer] Network server started
+[26459007  ][Info   ][NetworkServer] Network server started
+[26545409  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26545409  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26545409  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26545409  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26547248  ][Info   ][NetworkServer] Network server started
+[26547254  ][Info   ][NetworkServer] Network server started
+[26614799  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26614799  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26614799  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26614799  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26616612  ][Info   ][NetworkServer] Network server started
+[26616618  ][Info   ][NetworkServer] Network server started
+[26875176  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26875176  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26875176  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[26875176  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[26877040  ][Info   ][NetworkServer] Network server started
+[26877046  ][Info   ][NetworkServer] Network server started
+[27102720  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27102720  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27102720  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27102720  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27104557  ][Info   ][NetworkServer] Network server started
+[27104563  ][Info   ][NetworkServer] Network server started
+[27134440  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27134440  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27134440  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27134440  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27136772  ][Info   ][NetworkServer] Network server started
+[27136777  ][Info   ][NetworkServer] Network server started
+[27250912  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27250912  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27250912  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27250912  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27253265  ][Info   ][NetworkServer] Network server started
+[27253271  ][Info   ][NetworkServer] Network server started
+[27988215  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27988215  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27988215  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[27988215  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[27990543  ][Info   ][NetworkServer] Network server started
+[27990548  ][Info   ][NetworkServer] Network server started
+[28035676  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28035676  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28035676  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28035676  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28038117  ][Info   ][NetworkServer] Network server started
+[28038123  ][Info   ][NetworkServer] Network server started
+[28039244  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28039244  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28039244  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28039244  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28043472  ][Info   ][NetworkServer] Network server started
+[28043479  ][Info   ][NetworkServer] Network server started
+[28078288  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28078288  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28078288  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28078288  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28082504  ][Info   ][NetworkServer] Network server started
+[28082510  ][Info   ][NetworkServer] Network server started
+[28142454  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28142454  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28142454  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28142455  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28146693  ][Info   ][NetworkServer] Network server started
+[28146698  ][Info   ][NetworkServer] Network server started
+[28209821  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28209821  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28209821  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28209821  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28214038  ][Info   ][NetworkServer] Network server started
+[28214043  ][Info   ][NetworkServer] Network server started
+[28231233  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28231233  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28231233  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28231233  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28233687  ][Info   ][NetworkServer] Network server started
+[28233692  ][Info   ][NetworkServer] Network server started
+[28335844  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28335844  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28335844  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28335844  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28339232  ][Info   ][NetworkServer] Network server started
+[28339238  ][Info   ][NetworkServer] Network server started
+[28379801  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28379801  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28379801  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28379802  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28388367  ][Info   ][NetworkServer] Network server started
+[28388372  ][Info   ][NetworkServer] Network server started
+[28452069  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28452069  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28452069  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28452069  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28453729  ][Info   ][NetworkServer] Network server started
+[28453735  ][Info   ][NetworkServer] Network server started
+[28462567  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28462567  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28462567  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[28462567  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[28465970  ][Info   ][NetworkServer] Network server started
+[28465976  ][Info   ][NetworkServer] Network server started
+[29192120  ][Info   ][NetworkServer] Network server started
+[29378975  ][Info   ][NetworkServer] Network server started
+[29634353  ][Info   ][NetworkServer] Network server started
+[29755480  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29755480  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29755480  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29755480  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29755480  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29755480  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29755480  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29755480  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29755480  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29755480  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29757129  ][Info   ][NetworkServer] Network server started
+[29757135  ][Info   ][NetworkServer] Network server started
+[29763144  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29763144  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29763144  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29763144  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29766556  ][Info   ][NetworkServer] Network server started
+[29766561  ][Info   ][NetworkServer] Network server started
+[29786234  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29786234  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29786234  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29786234  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29789642  ][Info   ][NetworkServer] Network server started
+[29789648  ][Info   ][NetworkServer] Network server started
+[29864544  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29864544  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29864544  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29864544  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29865788  ][Info   ][NetworkServer] Network server started
+[29865794  ][Info   ][NetworkServer] Network server started
+[29943277  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29943277  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29943277  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29943277  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29944527  ][Info   ][NetworkServer] Network server started
+[29944532  ][Info   ][NetworkServer] Network server started
+[29967699  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29967699  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29967699  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29967699  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29968949  ][Info   ][NetworkServer] Network server started
+[29968955  ][Info   ][NetworkServer] Network server started
+[29980584  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29980584  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29980584  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[29980585  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[29981835  ][Info   ][NetworkServer] Network server started
+[29981841  ][Info   ][NetworkServer] Network server started
+[30007901  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30007901  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30007901  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30007901  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30009134  ][Info   ][NetworkServer] Network server started
+[30009140  ][Info   ][NetworkServer] Network server started
+[30049445  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30049445  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30049445  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30049445  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30050676  ][Info   ][NetworkServer] Network server started
+[30050681  ][Info   ][NetworkServer] Network server started
+[30072580  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30072580  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30072580  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30072580  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30073818  ][Info   ][NetworkServer] Network server started
+[30073823  ][Info   ][NetworkServer] Network server started
+[30134254  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30134254  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30134254  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30134254  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30135489  ][Info   ][NetworkServer] Network server started
+[30135495  ][Info   ][NetworkServer] Network server started
+[30157484  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30157484  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30157484  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30157484  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30158715  ][Info   ][NetworkServer] Network server started
+[30158721  ][Info   ][NetworkServer] Network server started
+[30192428  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30192428  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30192428  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30192429  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30193674  ][Info   ][NetworkServer] Network server started
+[30193680  ][Info   ][NetworkServer] Network server started
+[30235802  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30235802  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30235802  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30235802  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30237051  ][Info   ][NetworkServer] Network server started
+[30237057  ][Info   ][NetworkServer] Network server started
+[30280663  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30280663  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30280663  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30280663  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30281900  ][Info   ][NetworkServer] Network server started
+[30281905  ][Info   ][NetworkServer] Network server started
+[30301635  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30301635  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30301635  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30301635  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30302860  ][Info   ][NetworkServer] Network server started
+[30302865  ][Info   ][NetworkServer] Network server started
+[30448610  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30448610  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30448610  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30448610  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30449858  ][Info   ][NetworkServer] Network server started
+[30449866  ][Info   ][NetworkServer] Network server started
+[30579561  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30579561  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30579561  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30579561  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30580796  ][Info   ][NetworkServer] Network server started
+[30580802  ][Info   ][NetworkServer] Network server started
+[30714458  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30714458  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30714458  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30714458  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30715715  ][Info   ][NetworkServer] Network server started
+[30715721  ][Info   ][NetworkServer] Network server started
+[30777729  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30777729  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30777729  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30777729  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30778958  ][Info   ][NetworkServer] Network server started
+[30778963  ][Info   ][NetworkServer] Network server started
+[30818312  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30818312  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30818312  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30818312  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30819559  ][Info   ][NetworkServer] Network server started
+[30819564  ][Info   ][NetworkServer] Network server started
+[30858077  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30858077  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30858077  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[30858077  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[30859305  ][Info   ][NetworkServer] Network server started
+[30859311  ][Info   ][NetworkServer] Network server started
+[31073276  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31073276  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31073276  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31073277  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31074535  ][Info   ][NetworkServer] Network server started
+[31074541  ][Info   ][NetworkServer] Network server started
+[31156307  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31156307  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31156307  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31156307  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31157865  ][Info   ][NetworkServer] Network server started
+[31157871  ][Info   ][NetworkServer] Network server started
+[31169260  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31169260  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31169260  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31169260  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31170514  ][Info   ][NetworkServer] Network server started
+[31170520  ][Info   ][NetworkServer] Network server started
+[31210964  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31210964  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31210964  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31210964  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31212224  ][Info   ][NetworkServer] Network server started
+[31212230  ][Info   ][NetworkServer] Network server started
+[31243039  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31243039  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31243039  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31243039  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31244298  ][Info   ][NetworkServer] Network server started
+[31244304  ][Info   ][NetworkServer] Network server started
+[31298752  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31298752  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31298752  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31298752  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31300021  ][Info   ][NetworkServer] Network server started
+[31300027  ][Info   ][NetworkServer] Network server started
+[31331059  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31331059  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31331059  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31331059  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31332319  ][Info   ][NetworkServer] Network server started
+[31332326  ][Info   ][NetworkServer] Network server started
+[31436751  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31436751  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31436751  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31436751  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31438038  ][Info   ][NetworkServer] Network server started
+[31438045  ][Info   ][NetworkServer] Network server started
+[31446210  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31446210  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31446210  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31446210  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31447546  ][Info   ][NetworkServer] Network server started
+[31447554  ][Info   ][NetworkServer] Network server started
+[31629749  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31629749  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31629749  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31629749  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31631052  ][Info   ][NetworkServer] Network server started
+[31631058  ][Info   ][NetworkServer] Network server started
+[31677345  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31677345  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31677345  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31677345  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31678585  ][Info   ][NetworkServer] Network server started
+[31678591  ][Info   ][NetworkServer] Network server started
+[31720025  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31720025  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31720025  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31720025  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31721270  ][Info   ][NetworkServer] Network server started
+[31721276  ][Info   ][NetworkServer] Network server started
+[31798834  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31798834  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31798834  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31798834  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31800055  ][Info   ][NetworkServer] Network server started
+[31800061  ][Info   ][NetworkServer] Network server started
+[31881567  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31881567  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31881567  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31881567  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31882812  ][Info   ][NetworkServer] Network server started
+[31882818  ][Info   ][NetworkServer] Network server started
+[31924851  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31924851  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31924851  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[31924851  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[31926078  ][Info   ][NetworkServer] Network server started
+[31926084  ][Info   ][NetworkServer] Network server started
+[32008424  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32008424  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32008424  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32008424  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32009677  ][Info   ][NetworkServer] Network server started
+[32009683  ][Info   ][NetworkServer] Network server started
+[32080726  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32080726  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32080726  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32080726  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32082004  ][Info   ][NetworkServer] Network server started
+[32082010  ][Info   ][NetworkServer] Network server started
+[32160116  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32160116  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32160116  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32160116  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32161338  ][Info   ][NetworkServer] Network server started
+[32161344  ][Info   ][NetworkServer] Network server started
+[32404254  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32404254  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32404254  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32404254  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32405514  ][Info   ][NetworkServer] Network server started
+[32405519  ][Info   ][NetworkServer] Network server started
+[32532654  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32532654  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32532654  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32532654  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32534227  ][Info   ][NetworkServer] Network server started
+[32534233  ][Info   ][NetworkServer] Network server started
+[32769339  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32769339  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32769339  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32769339  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32770583  ][Info   ][NetworkServer] Network server started
+[32770589  ][Info   ][NetworkServer] Network server started
+[32871268  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32871268  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32871268  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32871268  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32872522  ][Info   ][NetworkServer] Network server started
+[32872528  ][Info   ][NetworkServer] Network server started
+[32905534  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32905534  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32905534  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32905534  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32906786  ][Info   ][NetworkServer] Network server started
+[32906792  ][Info   ][NetworkServer] Network server started
+[32976788  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32976788  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32976788  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[32976789  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[32978033  ][Info   ][NetworkServer] Network server started
+[32978039  ][Info   ][NetworkServer] Network server started
+[33126472  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33126472  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33126472  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33126472  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33127723  ][Info   ][NetworkServer] Network server started
+[33127729  ][Info   ][NetworkServer] Network server started
+[33159430  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33159430  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33159430  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33159430  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33160990  ][Info   ][NetworkServer] Network server started
+[33160996  ][Info   ][NetworkServer] Network server started
+[33348486  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33348486  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33348486  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33348486  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33349754  ][Info   ][NetworkServer] Network server started
+[33349761  ][Info   ][NetworkServer] Network server started
+[33380671  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33380671  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33380671  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33380671  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33382246  ][Info   ][NetworkServer] Network server started
+[33382253  ][Info   ][NetworkServer] Network server started
+[33475400  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33475400  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33475400  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33475400  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33476687  ][Info   ][NetworkServer] Network server started
+[33476693  ][Info   ][NetworkServer] Network server started
+[33497605  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33497605  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33497605  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33497606  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33499178  ][Info   ][NetworkServer] Network server started
+[33499184  ][Info   ][NetworkServer] Network server started
+[33630607  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33630607  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33630607  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33630607  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33632221  ][Info   ][NetworkServer] Network server started
+[33632226  ][Info   ][NetworkServer] Network server started
+[33731517  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33731517  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33731517  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33731517  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33733101  ][Info   ][NetworkServer] Network server started
+[33733107  ][Info   ][NetworkServer] Network server started
+[33829936  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33829936  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33829936  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33829936  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33831529  ][Info   ][NetworkServer] Network server started
+[33831535  ][Info   ][NetworkServer] Network server started
+[33936626  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33936626  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33936626  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[33936626  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[33938225  ][Info   ][NetworkServer] Network server started
+[33938230  ][Info   ][NetworkServer] Network server started
+[34107542  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34107542  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34107542  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34107542  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34109161  ][Info   ][NetworkServer] Network server started
+[34109167  ][Info   ][NetworkServer] Network server started
+[34192235  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34192235  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34192235  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34192235  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34193833  ][Info   ][NetworkServer] Network server started
+[34193839  ][Info   ][NetworkServer] Network server started
+[34334875  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34334875  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34334875  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34334875  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34336476  ][Info   ][NetworkServer] Network server started
+[34336481  ][Info   ][NetworkServer] Network server started
+[34375227  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34375227  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34375227  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34375227  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34376818  ][Info   ][NetworkServer] Network server started
+[34376824  ][Info   ][NetworkServer] Network server started
+[34396044  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34396044  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34396044  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34396044  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34397624  ][Info   ][NetworkServer] Network server started
+[34397629  ][Info   ][NetworkServer] Network server started
+[34559591  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34559591  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34559591  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34559591  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34561173  ][Info   ][NetworkServer] Network server started
+[34561178  ][Info   ][NetworkServer] Network server started
+[34667033  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34667033  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34667033  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34667033  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34668624  ][Info   ][NetworkServer] Network server started
+[34668629  ][Info   ][NetworkServer] Network server started
+[34781367  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34781367  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34781367  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34781367  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34782969  ][Info   ][NetworkServer] Network server started
+[34782975  ][Info   ][NetworkServer] Network server started
+[34910459  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34910459  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34910459  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34910459  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34912043  ][Info   ][NetworkServer] Network server started
+[34912049  ][Info   ][NetworkServer] Network server started
+[34986116  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34986116  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34986116  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[34986116  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[34987716  ][Info   ][NetworkServer] Network server started
+[34987722  ][Info   ][NetworkServer] Network server started
+[35154214  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35154215  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35154214  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35154215  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35155821  ][Info   ][NetworkServer] Network server started
+[35155827  ][Info   ][NetworkServer] Network server started
+[35417657  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35417657  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35417657  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35417657  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35418957  ][Info   ][NetworkServer] Network server started
+[35418963  ][Info   ][NetworkServer] Network server started
+[35456446  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35456446  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35456446  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35456446  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35458057  ][Info   ][NetworkServer] Network server started
+[35458064  ][Info   ][NetworkServer] Network server started
+[35579211  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35579211  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35579211  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35579211  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35580836  ][Info   ][NetworkServer] Network server started
+[35580842  ][Info   ][NetworkServer] Network server started
+[35632606  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35632606  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35632606  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35632607  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35633899  ][Info   ][NetworkServer] Network server started
+[35633905  ][Info   ][NetworkServer] Network server started
+[35974715  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35974715  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35974715  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[35974715  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[35976311  ][Info   ][NetworkServer] Network server started
+[35976317  ][Info   ][NetworkServer] Network server started
+[36065231  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[36065231  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[36065231  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[36065231  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[36066836  ][Info   ][NetworkServer] Network server started
+[36066843  ][Info   ][NetworkServer] Network server started
+[36092497  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[36092497  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[36092497  ][Error  ][NetworkServer] recv_select failed receiving magic, closing listener
+[36092497  ][Info   ][NetworkServer] Closing server connection: 127.0.0.1
+[36093791  ][Info   ][NetworkServer] Network server started
+[36093797  ][Info   ][NetworkServer] Network server started
