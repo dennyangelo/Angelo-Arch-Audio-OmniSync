@@ -1565,7 +1565,7 @@
         "rows": 1,
         "grouping": 1,
         "frequency_min": 20,
-        "frequency_max": 20000
+        "frequency_max": 15000
       },
       "effect": {
         "type": "wavelength",
@@ -1609,7 +1609,7 @@
         "rows": 1,
         "grouping": 1,
         "frequency_min": 20,
-        "frequency_max": 20000
+        "frequency_max": 15000
       },
       "effect": {
         "type": "wavelength",
