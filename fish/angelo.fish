@@ -27,6 +27,20 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
         sleep 1.8
     end
 
+    # === ZELFHERSTEL: Stop oude processen, herstart OpenRGB SDK & match device IDs ===
+    pkill -9 -f ledfx 2>/dev/null; true
+    pkill -9 -x openrgb 2>/dev/null; true
+    sleep 0.6
+    nohup openrgb --server --server-port 6742 --startminimized >/dev/null 2>&1 &
+    for i in (seq 1 15)
+        if ss -tln 2>/dev/null | grep -q ":6742"
+            break
+        end
+        sleep 0.3
+    end
+    sleep 0.8
+    python3 ~/sync_openrgb_ids.py
+
     echo "1. Lichten & LedFx resetten..."
     pkill -9 -f govee_ledfx.py 2>/dev/null
     pkill -9 -f ledfx 2>/dev/null
