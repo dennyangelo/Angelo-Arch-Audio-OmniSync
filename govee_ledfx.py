@@ -415,6 +415,7 @@ async def main():
                 climax_level = 0.0
                 dim_scale = 0.55
                 last_ledfx_push = 0.0
+    last_force_sync = 0.0
                 last_pushed_bucket = -1
 
                 while client.is_connected:
@@ -536,6 +537,9 @@ async def main():
                             climax_level = climax_level + (raw_climax - climax_level) * 0.09
 
                         climax_bucket = 2 if climax_level >= 0.55 else (1 if climax_level >= 0.35 else 0)
+                        if (now - last_force_sync) >= 15.0:
+                            asyncio.get_running_loop().run_in_executor(None, sync_ledfx_devices_color, round(tempo_mult, 2), round(climax_level, 2))
+                            last_force_sync = now
                         if ACTIVE_PALETTE is not None and (now - last_ledfx_push) >= 1.1:
                             if climax_bucket != last_pushed_bucket:
                                 asyncio.get_running_loop().run_in_executor(
