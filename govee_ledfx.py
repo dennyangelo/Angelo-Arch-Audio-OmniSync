@@ -138,9 +138,9 @@ def lerp_float(c1, c2, t):
 def shift_hue_within_palette(rgb, zone_group, frame_counter, tempo_mult, energy_boost):
     r, g, b = rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
-    max_swing = 0.008 if (0.11 <= h <= 0.22) else 0.014
-    swing = max_swing * (0.5 + 0.5 * energy_boost)
-    wave = math.sin(frame_counter * 0.18 + zone_group * 0.65)
+    max_swing = 0.022 if (0.11 <= h <= 0.22) else 0.036
+    swing = (max_swing * 0.65) + (max_swing * 0.60 * energy_boost)
+    wave = math.sin(frame_counter * 1.45 * tempo_mult + zone_group * 1.5)
     h_shifted = (h + wave * swing) % 1.0
     nr, ng, nb = colorsys.hsv_to_rgb(h_shifted, s, v)
     return (int(nr * 255), int(ng * 255), int(nb * 255))
@@ -200,6 +200,12 @@ def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, p
     else:
         raw_mid = lerp_color(c_dark, c_mid, smoothstep((lum - 0.24) / 0.76))
         base_col = shift_hue_within_palette(raw_mid, zone_group, frame_counter, tempo_mult, climax_level)
+
+    # Snelle kleur-knippering bij hoge punch/climax
+    if (kick_env > 0.26 or climax_level > 0.30) and not strobe_on:
+        dip_amount = min(0.82, 0.48 + climax_level * 0.34)
+        base_col = lerp_color(base_col, c_dark, dip_amount)
+        base_col = (int(base_col[0] * 0.48), int(base_col[1] * 0.48), int(base_col[2] * 0.48))
 
     # Directe, felle witte kick- & piek-doorbraak (niet meer geblokkeerd door strobe_on op kicks!)
     pixel_peak = smoothstep(max(0.0, (lum - 0.34) / 0.50))
