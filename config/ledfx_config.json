@@ -1080,26 +1080,20 @@
         "transition_time": 0.75
       },
       "effect": {
+        "type": "wavelength",
         "config": {
           "advanced": true,
-          "background_brightness": 0.0,
-          "background_color": "#000000",
-          "beat_decay": 0.68,
-          "blur": 4.0,
+          "background_brightness": 0.24,
+          "background_color": "#c37300",
+          "blur": 1.85,
           "brightness": 1.0,
-          "color": "#ffb200",
-          "decay": 0.65,
-          "diag": false,
-          "fix_hues": true,
+          "diag": true,
           "flip": false,
-          "frequency_range": "Bass",
-          "gradient": "linear-gradient(90deg, #ffb200 0%, #ffb200 55%, #ffffff 100%)",
-          "gradient_roll": 3.62,
-          "mirror": true,
-          "multiplier": 0.57,
-          "threshold": 0.03
-        },
-        "type": "blade_power_plus"
+          "gradient": "linear-gradient(90deg, #c37300 0%, #ffc300 55%, #ffffff 92%, #c37300 100%)",
+          "gradient_roll": 2.4,
+          "mirror": false,
+          "rgb_mix": 0
+        }
       },
       "effects": {
         "bar": {
@@ -2166,104 +2160,6 @@
           "govee-h6125",
           0,
           14,
-          false
-        ]
-      ]
-    },
-    {
-      "auto_generated": false,
-      "config": {
-        "center_offset": 0,
-        "complex_segments": false,
-        "frequency_max": 15000,
-        "frequency_min": 20,
-        "grouping": 1,
-        "icon_name": "mdi:keyboard",
-        "mapping": "span",
-        "max_brightness": 1.0,
-        "name": "PRO Gaming Keyboard Logo",
-        "preview_only": false,
-        "rotate": 0,
-        "rows": 1,
-        "transition_mode": "Add",
-        "transition_time": 0.4
-      },
-      "effect": {
-        "config": {
-          "advanced": true,
-          "background_brightness": 0.0,
-          "background_color": "#000000",
-          "beat_decay": 0.48,
-          "blur": 2.4,
-          "brightness": 1.0,
-          "color": "#ffb200",
-          "decay": 0.32,
-          "diag": false,
-          "fix_hues": true,
-          "flip": false,
-          "frequency_range": "Bass",
-          "gradient": "linear-gradient(90deg, #ffb200 0%, #ffb200 55%, #ffffff 100%)",
-          "gradient_roll": 3.62,
-          "mirror": true,
-          "multiplier": 0.57,
-          "threshold": 0.08
-        },
-        "type": "blade_power_plus"
-      },
-      "segments": [
-        [
-          "pro-gaming-keyboard",
-          0,
-          0,
-          false
-        ]
-      ]
-    },
-    {
-      "auto_generated": false,
-      "config": {
-        "center_offset": 0,
-        "complex_segments": false,
-        "frequency_max": 15000,
-        "frequency_min": 20,
-        "grouping": 1,
-        "icon_name": "mdi:keyboard",
-        "mapping": "span",
-        "max_brightness": 1.0,
-        "name": "PRO Gaming Keyboard Logo",
-        "preview_only": false,
-        "rotate": 0,
-        "rows": 1,
-        "transition_mode": "Add",
-        "transition_time": 0.4
-      },
-      "effect": {
-        "config": {
-          "advanced": true,
-          "background_brightness": 0.0,
-          "background_color": "#000000",
-          "beat_decay": 0.48,
-          "blur": 2.4,
-          "brightness": 1.0,
-          "color": "#ffb200",
-          "decay": 0.32,
-          "diag": false,
-          "fix_hues": true,
-          "flip": false,
-          "frequency_range": "Bass",
-          "gradient": "linear-gradient(90deg, #ffb200 0%, #ffb200 55%, #ffffff 100%)",
-          "gradient_roll": 3.62,
-          "mirror": true,
-          "multiplier": 0.57,
-          "threshold": 0.08
-        },
-        "type": "blade_power_plus"
-      },
-      "segments": [
-        [
-          "pro-gaming-keyboard",
-          0,
-          0,
           false
         ]
       ]

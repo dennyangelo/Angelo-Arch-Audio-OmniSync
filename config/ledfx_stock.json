@@ -2,42 +2,34 @@
   "pro-gaming-keyboard": {
     "config": {
       "advanced": true,
-      "background_brightness": 0.19,
-      "background_color": "#242424",
-      "blur": 1.65,
+      "background_brightness": 0.34,
+      "background_color": "#443a40",
+      "blur": 0.73,
       "brightness": 1.0,
       "diag": true,
       "flip": false,
-      "gradient": "linear-gradient(90deg, #242424 0%, #5a0000 24%, #ff0000 74%, #ffffff 100%)",
-      "gradient_roll": 8.2,
+      "gradient": "linear-gradient(90deg, #443a40 0%, #663a00 20%, #ffb200 74%, #ffffff 100%)",
+      "gradient_roll": 8.21,
       "mirror": false,
       "rgb_mix": 0
     },
-    "name": "Wavelength",
     "type": "wavelength"
   },
   "g502-x-plus": {
+    "type": "wavelength",
     "config": {
       "advanced": true,
-      "background_brightness": 0.18,
-      "background_color": "#242424",
-      "beat_decay": 0.68,
-      "blur": 4.0,
+      "background_brightness": 0.24,
+      "background_color": "#c37300",
+      "blur": 1.85,
       "brightness": 1.0,
-      "color": "#ff0000",
-      "decay": 0.65,
-      "diag": false,
-      "fix_hues": true,
+      "diag": true,
       "flip": false,
-      "frequency_range": "Bass",
-      "gradient": "linear-gradient(90deg, #ff0000 0%, #ff0000 55%, #ffffff 100%)",
-      "gradient_roll": 3.93,
-      "mirror": true,
-      "multiplier": 0.57,
-      "threshold": 0.03
-    },
-    "name": "Blade Power+",
-    "type": "blade_power_plus"
+      "gradient": "linear-gradient(90deg, #c37300 0%, #ffc300 55%, #ffffff 92%, #c37300 100%)",
+      "gradient_roll": 2.4,
+      "mirror": false,
+      "rgb_mix": 0
+    }
   },
   "asrock-b650m-pro-rs": {},
   "govee-h6125": {
@@ -52,25 +44,6 @@
       "mirror": false,
       "rgb_mix": 5
     },
-    "name": "Spectrum",
     "type": "spectrum"
-  },
-  "pro-gaming-keyboard-logo": {
-    "type": "power",
-    "config": {
-      "advanced": true,
-      "background_brightness": 0.14,
-      "background_color": "#000000",
-      "bass_decay_rate": 0.08,
-      "blur": 5.0,
-      "brightness": 1.0,
-      "diag": false,
-      "flip": false,
-      "gradient": "linear-gradient(90deg, #ffa200 0%, #ffa200 55%, #ffffff 100%)",
-      "gradient_roll": 0.0,
-      "mirror": true,
-      "sparks_color": "#ffffff",
-      "sparks_decay_rate": 0.18
-    }
   }
 }
