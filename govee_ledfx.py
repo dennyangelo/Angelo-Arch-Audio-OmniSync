@@ -319,18 +319,21 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 if "beat_decay" in cfg:
                     cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
             else:
-                etype = orig_type if orig_type not in ("spectrum", "wavelength") else "power"
-                cfg["gradient"] = mouse_grad
-                cfg["color"] = "#ffffff" if climax_level >= 0.55 else hex_mid
-                cfg["background_color"] = "#000000" if (("g502" in vid.lower() or "logo" in vid.lower()) or "logo" in vid.lower()) else BG_HEX
-                cfg["background_brightness"] = 0.0 if (("g502" in vid.lower() or "logo" in vid.lower()) or "logo" in vid.lower()) else BG_BRIGHTNESS
+                etype = "wavelength"
+                cfg["gradient"] = (
+                    f"linear-gradient(90deg, {hex_dark} 0%, {hex_mid} 38%, #ffffff 74%, #ffffff 100%)"
+                    if climax_level >= 0.35 else
+                    f"linear-gradient(90deg, {hex_dark} 0%, {hex_mid} 55%, #ffffff 92%, {hex_dark} 100%)"
+                )
+                cfg["gradient_roll"] = round((2.4 + climax_level * 6.5) * tempo_mult, 2)
+                cfg["blur"] = 1.85
                 cfg["brightness"] = 1.0
-                cfg["threshold"] = 0.08
-                cfg["beat_decay"] = round(max(0.22, 0.50 - climax_level * 0.25), 2)
-                if "gradient_roll" in cfg:
-                    cfg["gradient_roll"] = round(2.5 * tempo_mult, 2)
-                if "speed" in cfg:
-                    cfg["speed"] = round(2.2 * tempo_mult, 2)
+                cfg["mirror"] = False
+                cfg["flip"] = False
+                cfg["diag"] = True
+                cfg["rgb_mix"] = 0
+                cfg["background_color"] = hex_dark
+                cfg["background_brightness"] = round(min(0.55, 0.24 + climax_level * 0.25), 2)
 
             put_ledfx_effect(base, vid, etype, cfg)
 
