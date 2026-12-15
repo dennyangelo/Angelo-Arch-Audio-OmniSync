@@ -297,28 +297,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
             if "gradient_name" in cfg:
                 cfg["gradient_name"] = ""
 
-            if is_logo:
-                etype = "power"
-                cfg["gradient"] = f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 35%, #ffffff 68%, #ffffff 100%)"
-                cfg["sparks_color"] = "#ffffff"
-                cfg["bass_decay_rate"] = 0.08
-                cfg["sparks_decay_rate"] = 0.16
-                cfg["blur"] = 0.0
-                cfg["brightness"] = 1.0
-                cfg["background_color"] = hex_mid
-                cfg["background_brightness"] = 0.45
-                cfg["mirror"] = True
-            elif is_keyboard:
-                etype = "wavelength"
-                cfg["gradient"] = dyn_grad
-                cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
-                cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
-                cfg["brightness"] = 1.0
-                cfg["background_color"] = "#000000" if (("g502" in vid.lower() or "logo" in vid.lower()) or "logo" in vid.lower()) else BG_HEX
-                cfg["background_brightness"] = round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
-                if "beat_decay" in cfg:
-                    cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
-            else:
+            if is_logo or not is_keyboard:
                 etype = "wavelength"
                 cfg["gradient"] = (
                     f"linear-gradient(90deg, {hex_dark} 0%, {hex_mid} 38%, #ffffff 74%, #ffffff 100%)"
@@ -326,14 +305,22 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                     f"linear-gradient(90deg, {hex_dark} 0%, {hex_mid} 55%, #ffffff 92%, {hex_dark} 100%)"
                 )
                 cfg["gradient_roll"] = round((2.4 + climax_level * 6.5) * tempo_mult, 2)
-                cfg["blur"] = 1.85
+                cfg["blur"] = 0.0 if is_logo else 1.45
                 cfg["brightness"] = 1.0
                 cfg["mirror"] = False
                 cfg["flip"] = False
                 cfg["diag"] = True
                 cfg["rgb_mix"] = 0
                 cfg["background_color"] = hex_dark
-                cfg["background_brightness"] = round(min(0.55, 0.24 + climax_level * 0.25), 2)
+                cfg["background_brightness"] = round(min(0.60, 0.32 + climax_level * 0.25), 2)
+            else:
+                etype = "wavelength"
+                cfg["gradient"] = dyn_grad
+                cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
+                cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
+                cfg["brightness"] = 1.0
+                cfg["background_color"] = BG_HEX
+                cfg["background_brightness"] = round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
 
             put_ledfx_effect(base, vid, etype, cfg)
 
