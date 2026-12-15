@@ -37,10 +37,8 @@ function angelo --description "Bedien audio & LedFx sync (koptelefoon | box | of
     end
 
     if test -f ~/.ledfx/config.json.golden
-        if not python3 -c "import json, os; d=json.load(open(os.path.expanduser(\"~/.ledfx/config.json\"))); assert \"pro-gaming-keyboard\" in str(d)" 2>/dev/null
-            cp ~/.ledfx/config.json.golden ~/.ledfx/config.json
-        end
-    end
+    cp ~/.ledfx/config.json.golden ~/.ledfx/config.json
+end
 
     if not python3 -c "import socket; s=socket.create_connection((\"127.0.0.1\", 6742), 0.2); s.close()" 2>/dev/null
         pkill -9 -f openrgb 2>/dev/null
@@ -153,9 +151,7 @@ function angelo --description "Bedien audio & LedFx sync (koptelefoon | box | of
     end
 
     for vid in pro-gaming-keyboard philips-ambilight-tv g502-x-plus govee-h6125
-        curl -s -X PUT "http://127.0.0.1:8888/api/virtuals/$vid" -H "Content-Type: application/json" -d "{\"active\": false}" >/dev/null 2>&1
-        sleep 0.1
-        curl -s -X PUT "http://127.0.0.1:8888/api/virtuals/$vid" -H "Content-Type: application/json" -d "{\"active\": true}" >/dev/null 2>&1
+        curl -s -X PUT "http://127.0.0.1:8888/api/virtuals/$vid" -H "Content-Type: application/json" -d '{"active": true}' >/dev/null 2>&1
     end
 
     if test -x ~/route_yt_bus.sh
