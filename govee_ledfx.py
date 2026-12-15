@@ -298,18 +298,16 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["gradient_name"] = ""
 
             if is_logo:
-                etype = "wavelength"
-                rgb_logo_grad = (
-                    "linear-gradient(90deg, #ff0000 0%, #ff7800 16%, #ffc800 32%, #00ff40 48%, #00c8ff 64%, #8000ff 80%, #ff00b2 100%)"
-                    if climax_level < 0.72 else
-                    "linear-gradient(90deg, #ff0000 0%, #ffffff 25%, #ffc800 50%, #ffffff 75%, #8000ff 100%)"
-                )
-                cfg["gradient"] = rgb_logo_grad
-                cfg["gradient_roll"] = round(1.2 + climax_level * 1.8, 2)
-                cfg["blur"] = 4.5
+                etype = "power"
+                cfg["gradient"] = mouse_grad
+                cfg["sparks_color"] = "#ffffff"
+                cfg["bass_decay_rate"] = 0.08
+                cfg["sparks_decay_rate"] = 0.18
+                cfg["blur"] = 5.0
                 cfg["brightness"] = 1.0
                 cfg["background_color"] = "#000000"
-                cfg["background_brightness"] = 0.0
+                cfg["background_brightness"] = 0.14
+                cfg["mirror"] = True
             elif is_keyboard:
                 etype = "wavelength"
                 cfg["gradient"] = dyn_grad
