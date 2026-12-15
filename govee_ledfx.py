@@ -233,12 +233,12 @@ def put_ledfx_effect(base, vid, etype, cfg, timeout=0.6):
     urllib.request.urlopen(put_req, timeout=timeout)
 
 def build_dynamic_white_gradient(hex_dark, hex_mid, climax_level):
-    if climax_level >= 0.75:
+    if climax_level >= 0.55:
         return (
             f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 12%, {hex_mid} 24%, #ffffff 32%, "
             f"{BG_HEX} 37%, {hex_mid} 48%, #ffffff 58%, {hex_dark} 66%, #ffffff 76%, {BG_HEX} 81%, {hex_mid} 90%, #ffffff 100%)"
         )
-    elif climax_level >= 0.38:
+    elif climax_level >= 0.28:
         return (
             f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 18%, {hex_mid} 42%, #ffffff 52%, "
             f"{BG_HEX} 57%, {hex_mid} 72%, #ffffff 84%, {hex_dark} 92%, #ffffff 100%)"
@@ -290,13 +290,27 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
             if not orig_type:
                 continue
 
-            is_keyboard = ("keyboard" in vid.lower())
+            is_logo = ("logo" in vid.lower())
+            is_keyboard = ("keyboard" in vid.lower() and not is_logo)
             cfg = eff.get("config", {}).copy()
 
             if "gradient_name" in cfg:
                 cfg["gradient_name"] = ""
 
-            if is_keyboard:
+            if is_logo:
+                etype = "wavelength"
+                rgb_logo_grad = (
+                    "linear-gradient(90deg, #ff0000 0%, #ff7800 16%, #ffc800 32%, #00ff40 48%, #00c8ff 64%, #8000ff 80%, #ff00b2 100%)"
+                    if climax_level < 0.72 else
+                    "linear-gradient(90deg, #ff0000 0%, #ffffff 25%, #ffc800 50%, #ffffff 75%, #8000ff 100%)"
+                )
+                cfg["gradient"] = rgb_logo_grad
+                cfg["gradient_roll"] = round(1.2 + climax_level * 1.8, 2)
+                cfg["blur"] = 4.5
+                cfg["brightness"] = 1.0
+                cfg["background_color"] = "#000000"
+                cfg["background_brightness"] = 0.0
+            elif is_keyboard:
                 etype = "wavelength"
                 cfg["gradient"] = dyn_grad
                 cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
@@ -309,7 +323,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
             else:
                 etype = orig_type if orig_type not in ("spectrum", "wavelength") else "power"
                 cfg["gradient"] = mouse_grad
-                cfg["color"] = "#ffffff" if climax_level >= 0.72 else hex_mid
+                cfg["color"] = "#ffffff" if climax_level >= 0.55 else hex_mid
                 cfg["background_color"] = "#000000" if (("g502" in vid.lower() or "logo" in vid.lower()) or "logo" in vid.lower()) else BG_HEX
                 cfg["background_brightness"] = 0.0 if (("g502" in vid.lower() or "logo" in vid.lower()) or "logo" in vid.lower()) else BG_BRIGHTNESS
                 cfg["brightness"] = 1.0
@@ -539,7 +553,7 @@ async def main():
                         else:
                             climax_level = climax_level + (raw_climax - climax_level) * 0.09
 
-                        climax_bucket = 2 if climax_level >= 0.72 else (1 if climax_level >= 0.35 else 0)
+                        climax_bucket = 2 if climax_level >= 0.55 else (1 if climax_level >= 0.35 else 0)
                         if ACTIVE_PALETTE is not None and (now - last_ledfx_push) >= 1.1:
                             if climax_bucket != last_pushed_bucket:
                                 asyncio.get_running_loop().run_in_executor(

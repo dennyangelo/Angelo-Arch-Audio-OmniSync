@@ -421,6 +421,24 @@
           "sparks_decay_rate": 0.18
         }
       }
+    },
+    "wavelength": {
+      "rgb-logo-smooth": {
+        "name": "RGB Logo Smooth",
+        "config": {
+          "advanced": true,
+          "background_brightness": 0.0,
+          "background_color": "#000000",
+          "blur": 4.5,
+          "brightness": 1.0,
+          "diag": false,
+          "flip": false,
+          "gradient": "linear-gradient(90deg, #ff0000 0%, #ff7800 16%, #ffc800 32%, #00ff40 48%, #00c8ff 64%, #8000ff 80%, #ff00b2 100%)",
+          "gradient_roll": 1.2,
+          "mirror": false,
+          "rgb_mix": 0
+        }
+      }
     }
   },
   "virtuals": [
