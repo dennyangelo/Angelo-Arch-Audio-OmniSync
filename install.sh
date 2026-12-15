@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+set -e
+
+GREEN="\033[0;32m"
+YELLOW="\033[1;33m"
+RED="\033[0;31m"
+NC="\033[0m"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+run_check() {
+    echo ""
+    echo "=========================================="
+    echo "   ZELFTEST & VERIFICATIE (VANAF 0 CHECK) "
+    echo "=========================================="
+    OK=0
+    FAIL=0
+
+    check_item() {
+        local label="$1"
+        shift
+        if "$@" >/dev/null 2>&1; then
+            echo -e "  [${GREEN}OK${NC}]   $label"
+            OK=$((OK + 1))
+        else
+            echo -e "  [${RED}FAIL${NC}] $label"
+            FAIL=$((FAIL + 1))
+        fi
+    }
+
+    check_item "Fish shell geïnstalleerd" command -v fish
+    check_item "OpenRGB geïnstalleerd" command -v openrgb
+    check_item "LedFx geïnstalleerd" command -v ledfx
+    check_item "Bluetooth service actief" systemctl is-active bluetooth
+    check_item "PipeWire / pactl actief" pactl info
+    check_item "Virtuele audio bus (LedFx_Bus) aanwezig" bash -c "pactl list sinks short | grep -q LedFx_Bus"
+    check_item "Python venv + Bleak werkt" "$HOME/govee-env/bin/python" -c "import bleak"
+    check_item "govee_ledfx.py syntax geldig" "$HOME/govee-env/bin/python" -m py_compile "$HOME/govee_ledfx.py"
+    check_item "route_yt_bus.sh uitvoerbaar" test -x "$HOME/route_yt_bus.sh"
+    check_item "LedFx config & stock presets aanwezig" bash -c "test -f \"$HOME/.ledfx/config.json\" && test -f \"$HOME/ledfx_stock.json\""
+    check_item "Fish functie 'angelo' geladen" fish -c "functions -q angelo"
+
+    if ss -tln 2>/dev/null | grep -q ":6742"; then
+        echo -e "  [${GREEN}OK${NC}]   OpenRGB SDK Server luistert op poort 6742"
+        OK=$((OK + 1))
+    else
+        echo -e "  [${YELLOW}LET OP${NC}] OpenRGB SDK Server (poort 6742) draait nog niet (start OpenRGB op de achtergrond)"
+    fi
+
+    echo "------------------------------------------"
+    echo "Resultaat: $OK geslaagd, $FAIL mislukt."
+    if [ "$FAIL" -eq 0 ]; then
+        echo -e "${GREEN}Alles staat 100% klaar! Test direct met: angelo koptelefoon yellow${NC}"
+    else
+        echo -e "${YELLOW}Controleer de [FAIL] regels hierboven.${NC}"
+    fi
+}
+
+if [ "${1:-}" = "--check" ]; then
+    run_check
+    exit 0
+fi
+
+echo "=== 1. Systeempakketten installeren (CachyOS / Arch) ==="
+sudo pacman -S --needed --noconfirm python python-pip bluez bluez-utils pipewire pipewire-pulse wireplumber fish openrgb jq gawk iproute2
+
+if ! command -v ledfx >/dev/null 2>&1; then
+    echo "=== 2. LedFx installeren ==="
+    if command -v paru >/dev/null 2>&1; then
+        paru -S --needed --noconfirm ledfx
+    elif command -v yay >/dev/null 2>&1; then
+        yay -S --needed --noconfirm ledfx
+    elif command -v flatpak >/dev/null 2>&1; then
+        flatpak install -y flathub com.ledfx.LedFx
+    else
+        echo -e "${RED}Geen AUR helper (paru/yay) of flatpak gevonden om LedFx te installeren.${NC}"
+        exit 1
+    fi
+fi
+
+echo "=== 3. Bluetooth service inschakelen ==="
+sudo systemctl enable --now bluetooth
+bluetoothctl power on >/dev/null 2>&1 || true
+
+echo "=== 4. PipeWire LedFx_Bus permanent & direct instellen ==="
+mkdir -p "$HOME/.config/pipewire/pipewire.conf.d"
+printf "%s\n" "context.objects = [" "    { factory = adapter" "        args = {" "            factory.name     = support.null-audio-sink" "            node.name        = \"LedFx_Bus\"" "            node.description = \"LedFx_Bus\"" "            media.class      = Audio/Sink" "            audio.position   = [ FL FR ]" "            monitor.channel-volumes = true" "            monitor.passthrough     = true" "        }" "    }" "]" > "$HOME/.config/pipewire/pipewire.conf.d/99-ledfx-bus.conf"
+
+if ! pactl list sinks short | grep -q "LedFx_Bus"; then
+    pactl load-module module-null-sink sink_name=LedFx_Bus sink_properties=device.description="LedFx_Bus" >/dev/null
+fi
+
+echo "=== 5. Python virtual environment + Bleak opzetten ==="
+python -m venv "$HOME/govee-env"
+"$HOME/govee-env/bin/pip" install --upgrade pip bleak
+
+echo "=== 6. Scripts, presets & Fish functie plaatsen ==="
+cp "$SCRIPT_DIR/govee_ledfx.py" "$HOME/govee_ledfx.py"
+
+if [ -f "$SCRIPT_DIR/scripts/route_yt_bus.sh" ]; then
+    cp "$SCRIPT_DIR/scripts/route_yt_bus.sh" "$HOME/route_yt_bus.sh"
+    chmod +x "$HOME/route_yt_bus.sh"
+fi
+
+if [ -f "$SCRIPT_DIR/config/ledfx_stock.json" ]; then
+    cp "$SCRIPT_DIR/config/ledfx_stock.json" "$HOME/ledfx_stock.json"
+fi
+
+if [ -f "$SCRIPT_DIR/config/ledfx_config.json" ]; then
+    mkdir -p "$HOME/.ledfx"
+    cp "$SCRIPT_DIR/config/ledfx_config.json" "$HOME/.ledfx/config.json"
+    mkdir -p "$HOME/.var/app/com.ledfx.LedFx/config/ledfx"
+    cp "$SCRIPT_DIR/config/ledfx_config.json" "$HOME/.var/app/com.ledfx.LedFx/config/ledfx/config.json"
+fi
+
+mkdir -p "$HOME/.config/fish/functions"
+cp "$SCRIPT_DIR/fish/angelo.fish" "$HOME/.config/fish/functions/angelo.fish"
+
+echo "=== 7. OpenRGB SDK autostart voorbereiden ==="
+mkdir -p "$HOME/.config/autostart"
+printf "%s\n" "[Desktop Entry]" "Type=Application" "Name=OpenRGB SDK Server" "Exec=openrgb --server --server-port 6742 --startminimized" "X-GNOME-Autostart-enabled=true" > "$HOME/.config/autostart/openrgb-sdk.desktop"
+
+if ! ss -tln 2>/dev/null | grep -q ":6742"; then
+    nohup openrgb --server --server-port 6742 --startminimized >/dev/null 2>&1 &
+    sleep 1.5
+fi
+
+run_check
