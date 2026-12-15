@@ -138,10 +138,10 @@ def lerp_float(c1, c2, t):
 def shift_hue_within_palette(rgb, zone_group, frame_counter, tempo_mult, energy_boost):
     r, g, b = rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
-    max_swing = 0.016 if (0.11 <= h <= 0.22) else 0.030
+    max_swing = 0.026 if (0.11 <= h <= 0.22) else 0.042
     swing = (max_swing * 0.65) + (max_swing * 0.55 * energy_boost)
     # Groepeer per 3 LEDs zodat BLE-pakketten samengevoegd worden (veel hogere echte FPS!)
-    wave = math.sin(frame_counter * 1.15 * tempo_mult + zone_group * 1.4)
+    wave = math.sin(frame_counter * 1.65 * tempo_mult + zone_group * 1.6)
     h_shifted = (h + wave * swing) % 1.0
     nr, ng, nb = colorsys.hsv_to_rgb(h_shifted, s, v)
     return (int(nr * 255), int(ng * 255), int(nb * 255))
@@ -300,7 +300,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["gradient_name"] = ""
 
             if is_keyboard:
-                etype = "wavelength"
+                etype = "dennyangelo"
                 cfg["gradient"] = dyn_grad
                 cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
                 cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
@@ -310,7 +310,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 if "beat_decay" in cfg:
                     cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
             else:
-                etype = orig_type if orig_type not in ("spectrum", "wavelength") else "power"
+                etype = "dennyangelo"
                 cfg["gradient"] = mouse_grad
                 cfg["color"] = "#ffffff" if climax_level >= 0.72 else hex_mid
                 cfg["background_color"] = hex_dark
