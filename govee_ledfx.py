@@ -158,10 +158,16 @@ def map_to_palette(r, g, b):
         t = smoothstep((lum - 0.60) / 0.40)
         return lerp_color(c_mid, c_light, t)
 
-def is_custom_ui_effect():
+def should_bypass_yellow_palette():
+    import time
+    now = time.monotonic()
+    last_t = getattr(should_bypass_yellow_palette, "last_t", 0.0)
+    if now - last_t < 0.25:
+        return getattr(should_bypass_yellow_palette, "cached", False)
+    should_bypass_yellow_palette.last_t = now
     try:
         import json, urllib.request
-        req = urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=0.15)
+        req = urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=0.1)
         data = json.loads(req.read().decode())
         virts = data.get("virtuals", {})
         items = virts.values() if isinstance(virts, dict) else virts
@@ -172,12 +178,16 @@ def is_custom_ui_effect():
             if any(k in name for k in ("govee", "pro", "key", "g502", "mouse")):
                 etype = (v.get("effect") or {}).get("type", "")
                 if etype and etype.lower() != "dennyangelo":
+                    should_bypass_yellow_palette.cached = True
                     return True
     except Exception:
         pass
+    should_bypass_yellow_palette.cached = False
     return False
 
 def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
+    if should_bypass_yellow_palette():
+        return (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))))
     if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
         return r, g, b, 0.0
 
@@ -427,8 +437,6 @@ async def main():
                         dt = min(0.1, max(0.001, now - last_frame_time))
                         last_frame_time = now
                         frame_counter += 1
-                        if frame_counter % 15 == 1:
-                            map_to_govee_palette.passthrough = is_custom_ui_effect()
 
                         raw_count = max(1, (len(latest_data) - 10) // 3)
                         num_pixels = 15 if raw_count > 1 else 1
