@@ -1,4 +1,4 @@
-import colorsys, json, math, os, time
+import json, os, time
 import numpy as np
 import voluptuous as vol
 from ledfx.effects.audio import AudioReactiveEffect
@@ -69,7 +69,6 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
     def config_updated(self, config):
         saved_grad, saved_bg = load_active_dennyangelo_colors()
         grad = self._config.get("gradient", "")
-        # Als LedFx zijn eigen standaard rainbow/rood-groen-blauw gradient laadt bij wisselen, zet jouw gekozen kleur terug
         if not grad or "rgb(255, 0, 0)" in grad or "rgb(0, 255, 0)" in grad:
             self._config["gradient"] = saved_grad
             self._config["background_color"] = saved_bg
@@ -83,19 +82,16 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
         if mel is None or len(mel) == 0:
             return
         n = len(mel)
-        # Alleen de echte laagste sub-bass/kick banden (niet vocals/mids!)
         sub_kick = float(np.mean(mel[: max(1, n // 7)]))
         highs = float(np.mean(mel[(3 * n) // 4 :]))
         punch = self._config["bass_punch"]
 
-        # Smooth beweging op bass
         target_e = min(0.76, sub_kick * punch * 0.72)
         if target_e > self.energy:
             self.energy = 0.52 * target_e + 0.48 * self.energy
         else:
             self.energy = 0.89 * self.energy
 
-        # Alleen echte harde kick-slagen triggeren kick_env (geen ruis of zang)
         kick_hit = max(0.0, sub_kick - self.prev_sub)
         self.prev_sub = 0.75 * self.prev_sub + 0.25 * sub_kick
         if kick_hit > 0.18 and sub_kick > 0.48:
@@ -103,7 +99,6 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
         else:
             self.kick_env *= 0.78
 
-        # Climax bouwt alleen op bij aanhoudende zware drops
         drop_energy = min(1.0, (sub_kick * 0.75 + highs * 0.45) * punch)
         if drop_energy > 0.62:
             self.climax = min(1.0, self.climax + 0.05)
@@ -118,10 +113,11 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
         spread = max(0.10, self.energy)
         intensity = np.clip(1.0 - (dist / spread), 0.0, 1.0) ** 1.35
         bg = self._config["background_brightness"]
-        # Rustige basis blijft netjes onder 0.76 (geen te snel wit!)
-        levels = np.clip(bg + intensity * (0.76 - bg), 0.0, 0.76)
 
-        # Witte flits + snelle strobe alleen bij zware climax-drops
+        # Subtiele zone-golf in helderheid voor vloeiende beweging over de hele balk
+        zone_wave = 0.04 * np.sin(self.frame * 0.22 + np.arange(p_count) * 0.45)
+        levels = np.clip(bg + intensity * (0.76 - bg) + zone_wave, 0.0, 0.76)
+
         if self.climax > 0.58:
             strobe_on = ((time.monotonic() * 14.0) % 1.0) < 0.50
             if strobe_on:
@@ -132,15 +128,4 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
             levels = np.clip(levels + (self.kick_env - 0.50) * 0.55, 0.0, 0.96)
 
         colors = self.get_gradient_color_vectorized1d(levels)
-
-        # Jouw subtiele originele RGB/hue-beweging binnen het gekozen palet
-        for i in range(p_count):
-            r, g, b = colors[i] / 255.0
-            if r + g + b > 0.08:
-                h, s, v = colorsys.rgb_to_hsv(float(r), float(g), float(b))
-                swing = (0.014 if (0.11 <= h <= 0.22) else 0.024) * (0.55 + 0.45 * self.climax)
-                wave = math.sin(self.frame * 0.65 + (i // 3) * 1.1)
-                nr, ng, nb = colorsys.hsv_to_rgb((h + wave * swing) % 1.0, s, v)
-                colors[i] = [nr * 255.0, ng * 255.0, nb * 255.0]
-
         self.pixels = colors * self._config["brightness"]
