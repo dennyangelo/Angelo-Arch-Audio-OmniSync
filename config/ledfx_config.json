@@ -1583,11 +1583,12 @@
           "rgb_mix": 0
         }
       },
-      "is_device": "pro-gaming-keyboard"
+      "is_device": "pro-gaming-keyboard",
+      "paused": false
     },
     {
       "id": "pro-gaming-keyboard-logo",
-      "active": true,
+      "active": false,
       "auto_generated": false,
       "segments": [
         [
@@ -1626,7 +1627,8 @@
           "rgb_mix": 0
         }
       },
-      "is_device": false
+      "is_device": false,
+      "paused": true
     }
   ],
   "visualisation_fps": 30,
