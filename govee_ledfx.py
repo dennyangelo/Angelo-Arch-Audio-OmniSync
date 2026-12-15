@@ -49,16 +49,16 @@ PALETTES = {
 
 ACTIVE_PALETTE = None
 ACTIVE_COLOR_NAME = "geen"
-BG_HEX = "#443a40"
-BG_BRIGHTNESS = 0.33
+BG_HEX = "#544950"
+BG_BRIGHTNESS = 0.40
 for arg in sys.argv:
     if arg.startswith("--bg="):
         val = arg.split("=", 1)[1].strip()
         if val.startswith("#") and len(val) == 7:
             BG_HEX = val
         elif val.lower() in ("off", "black", "zwart", "none"):
-            BG_HEX = "#443a40"
-            BG_BRIGHTNESS = 0.33
+            BG_HEX = "#544950"
+            BG_BRIGHTNESS = 0.40
     elif arg.startswith("--bg-bright="):
         try:
             BG_BRIGHTNESS = max(0.0, min(1.0, float(arg.split("=", 1)[1])))
