@@ -1,3 +1,4 @@
+import json, os
 import numpy as np
 import voluptuous as vol
 from ledfx.effects.audio import AudioReactiveEffect
@@ -5,6 +6,20 @@ from ledfx.effects.gradient import GradientEffect
 
 DEFAULT_GRADIENT = "linear-gradient(90deg, #1a1200 0%, #eab308 55%, #ffffff 100%)"
 DEFAULT_BG = "#261c00"
+
+def load_saved_dennyangelo_defaults():
+    try:
+        cfg_path = os.path.expanduser("~/.ledfx/config.json")
+        if os.path.exists(cfg_path):
+            with open(cfg_path, "r") as f:
+                cfg = json.load(f)
+            presets = cfg.get("user_presets", {}).get("dennyangelo", {})
+            if presets:
+                first_preset = next(iter(presets.values()))
+                return first_preset.get("gradient", DEFAULT_GRADIENT), first_preset.get("background_color", DEFAULT_BG)
+    except Exception:
+        pass
+    return DEFAULT_GRADIENT, DEFAULT_BG
 
 class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
     NAME = "Dennyangelo"
@@ -48,7 +63,13 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
         self.energy = 0.0
 
     def config_updated(self, config):
-        super().config_updated(config)
+        # Als LedFx bij terug-switchen zijn eigen standaard rainbow/rood gradient meestuurt, vervang door opgeslagen preset
+        saved_grad, saved_bg = load_saved_dennyangelo_defaults()
+        grad = self._config.get("gradient", "")
+        if not grad or "rgb(255, 0, 0)" in grad or "#ff0000" in grad.lower():
+            self._config["gradient"] = saved_grad
+            self._config["background_color"] = saved_bg
+        super().config_updated(self._config)
 
     def audio_data_updated(self, data):
         try:

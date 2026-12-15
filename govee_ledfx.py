@@ -176,8 +176,13 @@ def should_bypass_yellow_palette():
                 continue
             name = (v.get("id", "") + " " + v.get("config", {}).get("name", "")).lower()
             if any(k in name for k in ("govee", "pro", "key", "g502", "mouse")):
-                etype = (v.get("effect") or {}).get("type", "")
+                eff = v.get("effect") or {}
+                etype = eff.get("type", "")
                 if etype and etype.lower() != "dennyangelo":
+                    should_bypass_yellow_palette.cached = True
+                    return True
+                grad = (eff.get("config") or {}).get("gradient", "")
+                if grad and "#eab308" not in grad.lower():
                     should_bypass_yellow_palette.cached = True
                     return True
     except Exception:
@@ -187,7 +192,7 @@ def should_bypass_yellow_palette():
 
 def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
     if should_bypass_yellow_palette():
-        return (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))))
+        return (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))), 0.0)
     if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
         return r, g, b, 0.0
 
@@ -261,6 +266,8 @@ def build_mouse_gradient(hex_dark, hex_mid, climax_level):
     return f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 55%, #ffffff 100%)"
 
 def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
+    if should_bypass_yellow_palette():
+        return
     stock_file = os.path.expanduser("~/ledfx_stock.json")
     base = "http://" + "127.0.0.1" + ":8888/api/virtuals"
     if not os.path.exists(stock_file):
