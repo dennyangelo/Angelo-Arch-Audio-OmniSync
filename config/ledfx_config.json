@@ -1582,7 +1582,8 @@
           "mirror": false,
           "rgb_mix": 0
         }
-      }
+      },
+      "is_device": "pro-gaming-keyboard"
     },
     {
       "id": "pro-gaming-keyboard-logo",
@@ -1624,7 +1625,8 @@
           "mirror": false,
           "rgb_mix": 0
         }
-      }
+      },
+      "is_device": false
     }
   ],
   "visualisation_fps": 30,
