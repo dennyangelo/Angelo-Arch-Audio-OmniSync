@@ -25,7 +25,7 @@ COLOR_THRESHOLD = 8
 SWITCH_FADE_SEC = 0.55
 
 BASE_PALETTES = {
-    "geel":   ((95, 78, 0),    (255, 220, 0),   (255, 255, 255)),
+    "geel":   ((102, 58, 0),    (255, 178, 0),   (255, 255, 255)),
     "oranje": ((110, 26, 0),   (255, 95, 0),    (255, 255, 255)),
     "rood":   ((90, 0, 0),     (255, 0, 0),     (255, 255, 255)),
     "roze":   ((100, 0, 58),   (255, 10, 150),  (255, 255, 255)),
@@ -49,16 +49,16 @@ PALETTES = {
 
 ACTIVE_PALETTE = None
 ACTIVE_COLOR_NAME = "geen"
-BG_HEX = "#686868"
-BG_BRIGHTNESS = 0.45
+BG_HEX = "#525252"
+BG_BRIGHTNESS = 0.42
 for arg in sys.argv:
     if arg.startswith("--bg="):
         val = arg.split("=", 1)[1].strip()
         if val.startswith("#") and len(val) == 7:
             BG_HEX = val
         elif val.lower() in ("off", "black", "zwart", "none"):
-            BG_HEX = "#000000"
-            BG_BRIGHTNESS = 0.0
+            BG_HEX = "#525252"
+            BG_BRIGHTNESS = 0.42
     elif arg.startswith("--bg-bright="):
         try:
             BG_BRIGHTNESS = max(0.0, min(1.0, float(arg.split("=", 1)[1])))
@@ -239,7 +239,7 @@ def build_dynamic_white_gradient(hex_dark, hex_mid, climax_level):
             f"{BG_HEX} 57%, {hex_mid} 72%, #ffffff 84%, {hex_dark} 92%, #ffffff 100%)"
         )
     else:
-        return f"linear-gradient(90deg, {BG_HEX} 0%, {BG_HEX} 18%, {hex_dark} 36%, {hex_mid} 76%, #ffffff 100%)"
+        return f"linear-gradient(90deg, {BG_HEX} 0%, {BG_HEX} 10%, {hex_dark} 26%, {hex_mid} 74%, #ffffff 100%)"
 
 def build_mouse_gradient(hex_dark, hex_mid, climax_level):
     if climax_level >= 0.70:
