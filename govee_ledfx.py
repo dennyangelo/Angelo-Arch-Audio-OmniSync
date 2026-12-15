@@ -181,10 +181,6 @@ def should_bypass_yellow_palette():
                 if etype and etype.lower() != "dennyangelo":
                     should_bypass_yellow_palette.cached = True
                     return True
-                grad = (eff.get("config") or {}).get("gradient", "")
-                if grad and "#eab308" not in grad.lower():
-                    should_bypass_yellow_palette.cached = True
-                    return True
     except Exception:
         pass
     should_bypass_yellow_palette.cached = False
