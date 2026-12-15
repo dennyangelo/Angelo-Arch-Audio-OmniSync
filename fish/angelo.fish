@@ -138,12 +138,11 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
         disown
     end
     
-    if contains -- --onlygovee $extra_flags
-        sleep 1.4
-        curl -s -X PUT "http://127.0.0.1:8888/api/scenes" -H "Content-Type: application/json" -d '{"id": "dennyangelo Only Govee H6125", "action": "activate"}' >/dev/null
-    else
-        sleep 1.4
-        curl -s -X PUT "http://127.0.0.1:8888/api/scenes" -H "Content-Type: application/json" -d '{"id": "dennyangelo Full Setup", "action": "activate"}' >/dev/null
+    sleep 1.4
+    curl -s http://127.0.0.1:8888/api/virtuals | jq -r '.virtuals | if type=="array" then .[].id else keys[] end' 2>/dev/null | while read -r vid
+        if test -n "$vid"
+            curl -s -X PUT "http://127.0.0.1:8888/api/virtuals/$vid" -H "Content-Type: application/json" -d '{"active": true}' >/dev/null
+        end
     end
     echo "Klaar! Modus: $mode (noleds: $noleds $color_arg)"
 end

@@ -41,37 +41,44 @@ cfg["user_presets"].setdefault("dennyangelo", {})
 raw_virtuals = cfg.get("virtuals", [])
 virtual_items = list(raw_virtuals.items()) if isinstance(raw_virtuals, dict) else [(v.get("id", f"virt_{i}"), v) for i, v in enumerate(raw_virtuals) if isinstance(v, dict)]
 
-def device_label(vid, vdata):
+def normal_device_name(vid, vdata):
     raw = (vid + " " + vdata.get("config", {}).get("name", "") + " " + vdata.get("config", {}).get("icon_name", "")).lower()
     if "asrock" in raw or "b650" in raw or "motherboard" in raw or "mobo" in raw or "chip" in raw:
-        return "dennyangelo ASRock B650M Pro RS"
+        return "ASRock B650M Pro RS"
     if "govee" in raw or "strip" in raw:
-        return "dennyangelo Govee H6125"
+        return "Govee H6125"
     if "g502" in raw or "mouse" in raw or "muis" in raw:
-        return "dennyangelo G502 X PLUS"
+        return "G502 X PLUS"
     if "keyboard" in raw or "key" in raw or "kb" in raw or "toets" in raw:
-        return "dennyangelo PRO Gaming Keyboard"
+        return "PRO Gaming Keyboard"
     clean = vdata.get("config", {}).get("name", vid).strip()
-    return clean if clean.lower().startswith("dennyangelo") else f"dennyangelo {clean}"
+    if clean.lower().startswith("dennyangelo "):
+        return clean[12:].strip()
+    return clean
 
 for vid, vdata in virtual_items:
-    label = device_label(vid, vdata)
-    vdata.setdefault("config", {})["name"] = label
+    dev_name = normal_device_name(vid, vdata)
+    vdata.setdefault("config", {})["name"] = dev_name
+    vdata["active"] = True
+    preset_name = f"dennyangelo {dev_name}"
     eff_cfg = {
         "gradient": grad,
         "background_color": bg_col,
         "brightness": 1.0,
         "background_brightness": 0.14,
-        "bass_punch": 1.35,
+        "bass_punch": 1.5,
         "blur": 1.5,
         "mirror": False,
         "flip": False,
     }
-    cfg["user_presets"]["dennyangelo"][label] = copy.deepcopy(eff_cfg)
-    if apply_effect and "asrock" not in label.lower():
+    cfg["user_presets"]["dennyangelo"][preset_name] = copy.deepcopy(eff_cfg)
+    if apply_effect and "asrock" not in dev_name.lower():
         vdata["effect"] = {"type": "dennyangelo", "config": copy.deepcopy(eff_cfg)}
-        vdata["active"] = True
+
+# Zorg dat alle audio-instellingen in LedFx op LedFx_Bus.monitor staan
+if isinstance(cfg.get("audio"), dict):
+    cfg["audio"]["audio_device"] = "LedFx_Bus.monitor"
 
 with open(CFG_PATH, "w") as f:
     json.dump(cfg, f, indent=4)
-print(f"[OK] Dennyangelo effect & presets ingesteld (kleur: {chosen_color})")
+print(f"[OK] Normale devicenamen + Dennyangelo effect & presets ingesteld (kleur: {chosen_color})")
