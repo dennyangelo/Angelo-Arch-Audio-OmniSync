@@ -49,8 +49,8 @@ PALETTES = {
 
 ACTIVE_PALETTE = None
 ACTIVE_COLOR_NAME = "geen"
-BG_HEX = "#242424"
-BG_BRIGHTNESS = 0.18
+BG_HEX = "#686868"
+BG_BRIGHTNESS = 0.45
 for arg in sys.argv:
     if arg.startswith("--bg="):
         val = arg.split("=", 1)[1].strip()
@@ -239,7 +239,7 @@ def build_dynamic_white_gradient(hex_dark, hex_mid, climax_level):
             f"{BG_HEX} 57%, {hex_mid} 72%, #ffffff 84%, {hex_dark} 92%, #ffffff 100%)"
         )
     else:
-        return f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 24%, {hex_mid} 74%, #ffffff 100%)"
+        return f"linear-gradient(90deg, {BG_HEX} 0%, {BG_HEX} 18%, {hex_dark} 36%, {hex_mid} 76%, #ffffff 100%)"
 
 def build_mouse_gradient(hex_dark, hex_mid, climax_level):
     if climax_level >= 0.70:
@@ -298,7 +298,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
                 cfg["brightness"] = 1.0
                 cfg["background_color"] = BG_HEX
-                cfg["background_brightness"] = round(BG_BRIGHTNESS + climax_level * 0.18, 2)
+                cfg["background_brightness"] = round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
                 if "beat_decay" in cfg:
                     cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
             else:
