@@ -46,7 +46,6 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
 
     def on_activate(self, pixel_count):
         self.energy = 0.0
-        super().on_activate(pixel_count)
 
     def config_updated(self, config):
         super().config_updated(config)
