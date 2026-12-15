@@ -2,34 +2,34 @@
   "pro-gaming-keyboard": {
     "config": {
       "advanced": true,
-      "background_brightness": 0.34,
-      "background_color": "#443a40",
-      "blur": 0.73,
+      "background_brightness": 0.4,
+      "background_color": "#544950",
+      "blur": 0.78,
       "brightness": 1.0,
       "diag": true,
       "flip": false,
-      "gradient": "linear-gradient(90deg, #443a40 0%, #663a00 20%, #ffb200 74%, #ffffff 100%)",
-      "gradient_roll": 8.21,
+      "gradient": "linear-gradient(90deg, #544950 0%, #480c82 16%, #a82dff 52%, #ffffff 78%, #ffffff 100%)",
+      "gradient_roll": 4.5,
       "mirror": false,
       "rgb_mix": 0
     },
     "type": "wavelength"
   },
   "g502-x-plus": {
-    "type": "wavelength",
     "config": {
       "advanced": true,
       "background_brightness": 0.24,
-      "background_color": "#c37300",
+      "background_color": "#480c82",
       "blur": 1.85,
       "brightness": 1.0,
       "diag": true,
       "flip": false,
-      "gradient": "linear-gradient(90deg, #c37300 0%, #ffc300 55%, #ffffff 92%, #c37300 100%)",
+      "gradient": "linear-gradient(90deg, #480c82 0%, #a82dff 55%, #ffffff 92%, #480c82 100%)",
       "gradient_roll": 2.4,
       "mirror": false,
       "rgb_mix": 0
-    }
+    },
+    "type": "wavelength"
   },
   "asrock-b650m-pro-rs": {},
   "govee-h6125": {
