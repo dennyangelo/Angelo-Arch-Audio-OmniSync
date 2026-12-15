@@ -158,37 +158,7 @@ def map_to_palette(r, g, b):
         t = smoothstep((lum - 0.60) / 0.40)
         return lerp_color(c_mid, c_light, t)
 
-def should_bypass_yellow_palette():
-    import time
-    now = time.monotonic()
-    last_t = getattr(should_bypass_yellow_palette, "last_t", 0.0)
-    if now - last_t < 0.25:
-        return getattr(should_bypass_yellow_palette, "cached", False)
-    should_bypass_yellow_palette.last_t = now
-    try:
-        import json, urllib.request
-        req = urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=0.1)
-        data = json.loads(req.read().decode())
-        virts = data.get("virtuals", {})
-        items = virts.values() if isinstance(virts, dict) else virts
-        for v in items:
-            if not v.get("active", True):
-                continue
-            name = (v.get("id", "") + " " + v.get("config", {}).get("name", "")).lower()
-            if any(k in name for k in ("govee", "pro", "key", "g502", "mouse")):
-                eff = v.get("effect") or {}
-                etype = eff.get("type", "")
-                if etype and etype.lower() != "dennyangelo":
-                    should_bypass_yellow_palette.cached = True
-                    return True
-    except Exception:
-        pass
-    should_bypass_yellow_palette.cached = False
-    return False
-
 def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
-    if should_bypass_yellow_palette():
-        return max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))), 0.0
     if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
         return r, g, b, 0.0
 
@@ -298,7 +268,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["gradient_name"] = ""
 
             if is_keyboard:
-                etype = "dennyangelo"
+                etype = "wavelength"
                 cfg["gradient"] = dyn_grad
                 cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
                 cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
@@ -308,7 +278,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 if "beat_decay" in cfg:
                     cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
             else:
-                etype = "dennyangelo"
+                etype = orig_type if orig_type not in ("spectrum", "wavelength") else "power"
                 cfg["gradient"] = mouse_grad
                 cfg["color"] = "#ffffff" if climax_level >= 0.72 else hex_mid
                 cfg["background_color"] = hex_dark

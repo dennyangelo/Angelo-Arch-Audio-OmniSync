@@ -21,27 +21,6 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
         return 0
     end
     
-    # Zorg dat OpenRGB SDK Server op poort 6742 draait (ook na USB re-plug)
-    if not ss -tln 2>/dev/null | grep -q ":6742"
-        nohup openrgb --server --server-port 6742 --startminimized >/dev/null 2>&1 &
-        sleep 1.8
-    end
-
-    # === ZELFHERSTEL: Stop oude processen, herstart OpenRGB SDK & match device IDs ===
-    pkill -9 -f ledfx 2>/dev/null; true
-    pkill -9 -x openrgb 2>/dev/null; true
-    sleep 0.6
-    nohup openrgb --server --server-port 6742 --startminimized >/dev/null 2>&1 &
-    for i in (seq 1 15)
-        if ss -tln 2>/dev/null | grep -q ":6742"
-            break
-        end
-        sleep 0.3
-    end
-    sleep 0.8
-    python3 ~/sync_openrgb_ids.py
-    python3 ~/sync_ledfx_presets.py --apply --color=$low
-
     echo "1. Lichten & LedFx resetten..."
     pkill -9 -f govee_ledfx.py 2>/dev/null
     pkill -9 -f ledfx 2>/dev/null
@@ -138,11 +117,5 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
         disown
     end
     
-    sleep 1.4
-    curl -s http://127.0.0.1:8888/api/virtuals | jq -r '.virtuals | if type=="array" then .[].id else keys[] end' 2>/dev/null | while read -r vid
-        if test -n "$vid"
-            curl -s -X PUT "http://127.0.0.1:8888/api/virtuals/$vid" -H "Content-Type: application/json" -d '{"active": true}' >/dev/null
-        end
-    end
     echo "Klaar! Modus: $mode (noleds: $noleds $color_arg)"
 end
