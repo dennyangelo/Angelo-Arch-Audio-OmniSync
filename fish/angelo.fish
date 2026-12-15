@@ -40,7 +40,7 @@ function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | of
     end
     sleep 0.8
     python3 ~/sync_openrgb_ids.py
-    python3 ~/sync_ledfx_presets.py
+    python3 ~/sync_ledfx_presets.py --apply --color=$chosen_color
 
     echo "1. Lichten & LedFx resetten..."
     pkill -9 -f govee_ledfx.py 2>/dev/null

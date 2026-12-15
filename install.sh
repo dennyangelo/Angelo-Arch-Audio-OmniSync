@@ -118,7 +118,14 @@ cp "$SCRIPT_DIR/scripts/sync_openrgb_ids.py" "$HOME/sync_openrgb_ids.py"
 chmod +x "$HOME/sync_openrgb_ids.py"
 cp "$SCRIPT_DIR/scripts/sync_ledfx_presets.py" "$HOME/sync_ledfx_presets.py"
 chmod +x "$HOME/sync_ledfx_presets.py"
-python3 "$HOME/sync_ledfx_presets.py"
+# Installeer custom Dennyangelo LedFx effect plugin (pipx/venv/systeem)
+for eff_dir in "$HOME/.local/share/pipx/venvs/ledfx/lib/python"*/site-packages/ledfx/effects /usr/lib/python*/site-packages/ledfx/effects; do
+    if [ -d "$eff_dir" ]; then
+        cp "$SCRIPT_DIR/plugins/dennyangelo.py" "$eff_dir/dennyangelo.py" 2>/dev/null || sudo cp "$SCRIPT_DIR/plugins/dennyangelo.py" "$eff_dir/dennyangelo.py"
+    fi
+done
+
+python3 "$HOME/sync_ledfx_presets.py" --apply --color=yellow
 
 if [ -f "$SCRIPT_DIR/scripts/route_yt_bus.sh" ]; then
     cp "$SCRIPT_DIR/scripts/route_yt_bus.sh" "$HOME/route_yt_bus.sh"
