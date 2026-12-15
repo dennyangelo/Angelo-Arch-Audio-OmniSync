@@ -49,6 +49,21 @@ PALETTES = {
 
 ACTIVE_PALETTE = None
 ACTIVE_COLOR_NAME = "geen"
+BG_HEX = "#242424"
+BG_BRIGHTNESS = 0.18
+for arg in sys.argv:
+    if arg.startswith("--bg="):
+        val = arg.split("=", 1)[1].strip()
+        if val.startswith("#") and len(val) == 7:
+            BG_HEX = val
+        elif val.lower() in ("off", "black", "zwart", "none"):
+            BG_HEX = "#000000"
+            BG_BRIGHTNESS = 0.0
+    elif arg.startswith("--bg-bright="):
+        try:
+            BG_BRIGHTNESS = max(0.0, min(1.0, float(arg.split("=", 1)[1])))
+        except ValueError:
+            pass
 for arg in sys.argv:
     if arg.startswith("--color="):
         val = arg.split("=")[1].lower()
@@ -215,16 +230,16 @@ def put_ledfx_effect(base, vid, etype, cfg, timeout=0.6):
 def build_dynamic_white_gradient(hex_dark, hex_mid, climax_level):
     if climax_level >= 0.75:
         return (
-            f"linear-gradient(90deg, #000000 0%, {hex_dark} 12%, {hex_mid} 24%, #ffffff 32%, "
-            f"#000000 37%, {hex_mid} 48%, #ffffff 58%, {hex_dark} 66%, #ffffff 76%, #000000 81%, {hex_mid} 90%, #ffffff 100%)"
+            f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 12%, {hex_mid} 24%, #ffffff 32%, "
+            f"{BG_HEX} 37%, {hex_mid} 48%, #ffffff 58%, {hex_dark} 66%, #ffffff 76%, {BG_HEX} 81%, {hex_mid} 90%, #ffffff 100%)"
         )
     elif climax_level >= 0.38:
         return (
-            f"linear-gradient(90deg, #000000 0%, {hex_dark} 18%, {hex_mid} 42%, #ffffff 52%, "
-            f"#000000 57%, {hex_mid} 72%, #ffffff 84%, {hex_dark} 92%, #ffffff 100%)"
+            f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 18%, {hex_mid} 42%, #ffffff 52%, "
+            f"{BG_HEX} 57%, {hex_mid} 72%, #ffffff 84%, {hex_dark} 92%, #ffffff 100%)"
         )
     else:
-        return f"linear-gradient(90deg, #000000 0%, {hex_dark} 24%, {hex_mid} 74%, #ffffff 100%)"
+        return f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 24%, {hex_mid} 74%, #ffffff 100%)"
 
 def build_mouse_gradient(hex_dark, hex_mid, climax_level):
     if climax_level >= 0.70:
@@ -282,16 +297,16 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
                 cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
                 cfg["brightness"] = 1.0
-                cfg["background_color"] = hex_dark
-                cfg["background_brightness"] = round(0.14 + climax_level * 0.22, 2)
+                cfg["background_color"] = BG_HEX
+                cfg["background_brightness"] = round(BG_BRIGHTNESS + climax_level * 0.18, 2)
                 if "beat_decay" in cfg:
                     cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
             else:
                 etype = orig_type if orig_type not in ("spectrum", "wavelength") else "power"
                 cfg["gradient"] = mouse_grad
                 cfg["color"] = "#ffffff" if climax_level >= 0.72 else hex_mid
-                cfg["background_color"] = hex_dark
-                cfg["background_brightness"] = 0.25
+                cfg["background_color"] = BG_HEX
+                cfg["background_brightness"] = BG_BRIGHTNESS
                 cfg["brightness"] = 1.0
                 cfg["threshold"] = 0.08
                 cfg["beat_decay"] = round(max(0.22, 0.50 - climax_level * 0.25), 2)
