@@ -9,6 +9,23 @@ NC="\033[0m"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+echo "=== 8. Bluetooth Low Energy interval versnellen (7.5ms - 15ms) ==="
+sudo tee /etc/systemd/system/govee-ble-fast.service >/dev/null << 'BLEEOF'
+[Unit]
+Description=Fast BLE Connection Interval for Govee H6125
+After=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "echo 6 > /sys/kernel/debug/bluetooth/hci0/conn_min_interval && echo 12 > /sys/kernel/debug/bluetooth/hci0/conn_max_interval"
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+BLEEOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now govee-ble-fast.service
+
 run_check() {
     echo ""
     echo "=========================================="

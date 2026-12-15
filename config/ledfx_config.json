@@ -425,14 +425,14 @@
             "effect": {
                 "config": {
                     "advanced": true,
-                    "background_brightness": 0.17,
+                    "background_brightness": 0.18,
                     "background_color": "#5f4e00",
-                    "blur": 0.7,
+                    "blur": 0.65,
                     "brightness": 1.0,
                     "diag": true,
                     "flip": false,
                     "gradient": "linear-gradient(90deg, #000000 0%, #5f4e00 24%, #ffdc00 74%, #ffffff 100%)",
-                    "gradient_roll": 8.92,
+                    "gradient_roll": 9.25,
                     "mirror": false,
                     "rgb_mix": 0
                 },
@@ -997,14 +997,14 @@
                 "wavelength": {
                     "config": {
                         "advanced": true,
-                        "background_brightness": 0.17,
+                        "background_brightness": 0.18,
                         "background_color": "#5f4e00",
-                        "blur": 0.7,
+                        "blur": 0.65,
                         "brightness": 1.0,
                         "diag": true,
                         "flip": false,
                         "gradient": "linear-gradient(90deg, #000000 0%, #5f4e00 24%, #ffdc00 74%, #ffffff 100%)",
-                        "gradient_roll": 8.92,
+                        "gradient_roll": 9.25,
                         "mirror": false,
                         "rgb_mix": 0
                     },
@@ -1046,7 +1046,7 @@
                     "advanced": true,
                     "background_brightness": 0.25,
                     "background_color": "#5f4e00",
-                    "beat_decay": 0.42,
+                    "beat_decay": 0.4,
                     "blur": 2.3,
                     "brightness": 1.0,
                     "color": "#ffdc00",
@@ -1056,7 +1056,7 @@
                     "flip": false,
                     "frequency_range": "Bass",
                     "gradient": "linear-gradient(90deg, #ffdc00 0%, #ffdc00 55%, #ffffff 100%)",
-                    "gradient_roll": 3.88,
+                    "gradient_roll": 3.33,
                     "mirror": true,
                     "multiplier": 0.57,
                     "threshold": 0.08
@@ -1089,7 +1089,7 @@
                         "advanced": true,
                         "background_brightness": 0.25,
                         "background_color": "#5f4e00",
-                        "beat_decay": 0.42,
+                        "beat_decay": 0.4,
                         "blur": 2.3,
                         "brightness": 1.0,
                         "color": "#ffdc00",
@@ -1099,7 +1099,7 @@
                         "flip": false,
                         "frequency_range": "Bass",
                         "gradient": "linear-gradient(90deg, #ffdc00 0%, #ffdc00 55%, #ffffff 100%)",
-                        "gradient_roll": 3.88,
+                        "gradient_roll": 3.33,
                         "mirror": true,
                         "multiplier": 0.57,
                         "threshold": 0.08

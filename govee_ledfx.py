@@ -409,13 +409,29 @@ async def main():
                         last_frame_time = now
                         frame_counter += 1
 
-                        num_pixels = min(15, (len(latest_data) - 10) // 3)
+                        raw_count = max(1, (len(latest_data) - 10) // 3)
+                        num_pixels = 15 if raw_count > 1 else 1
                         changes = []
 
+                        # Supersample alle inkomende LedFx-pixels (bijv. 60) vloeiend naar 15 fysieke zones
+                        sampled_rgb = []
                         frame_lums = []
                         for i in range(num_pixels):
-                            idx = 10 + (i * 3)
-                            frame_lums.append(max(latest_data[idx], latest_data[idx+1], latest_data[idx+2]) / 255.0)
+                            start_p = int((i * raw_count) / num_pixels)
+                            end_p = max(start_p + 1, int(((i + 1) * raw_count) / num_pixels))
+                            sr = sg = sb = 0.0
+                            cnt = 0
+                            for p in range(start_p, min(raw_count, end_p)):
+                                idx = 10 + (p * 3)
+                                sr += latest_data[idx]
+                                sg += latest_data[idx + 1]
+                                sb += latest_data[idx + 2]
+                                cnt += 1
+                            avg_r = sr / max(1, cnt)
+                            avg_g = sg / max(1, cnt)
+                            avg_b = sb / max(1, cnt)
+                            sampled_rgb.append((avg_r, avg_g, avg_b))
+                            frame_lums.append(max(avg_r, avg_g, avg_b) / 255.0)
 
                         peak_energy = max(frame_lums) if frame_lums else 0.0
                         mean_energy = (sum(frame_lums) / len(frame_lums)) if frame_lums else 0.0
@@ -526,15 +542,15 @@ async def main():
                         in_fast_fx = (kick_env > 0.20 or climax_level > 0.28 or peak_energy > 0.80)
                         attack_alpha = 0.96 if in_fast_fx else min(0.65, 0.45 * tempo_mult)
                         decay_alpha = 0.78 if in_fast_fx else min(0.35, 0.22 * tempo_mult)
-                        neighbor_blend = 0.04 if in_fast_fx else 0.12
+                        neighbor_blend = 0.06 if in_fast_fx else 0.22
                         fade_progress = smoothstep(min(1.0, (now - connect_time) / SWITCH_FADE_SEC))
 
                         raw_targets = []
                         for i in range(num_pixels):
-                            idx = 10 + (i * 3)
+                            sr, sg, sb = sampled_rgb[i]
                             raw_targets.append(
                                 map_to_govee_palette(
-                                    latest_data[idx], latest_data[idx+1], latest_data[idx+2],
+                                    sr, sg, sb,
                                     kick_env, sub_glow, climax_level, dim_scale, i, frame_counter, strobe_on, tempo_mult
                                 )
                             )
@@ -584,7 +600,7 @@ async def main():
                         # en alle 15 zones in 2-3 pakketten i.p.v. 7+ pakketten worden bijgewerkt!
                         color_groups = defaultdict(list)
                         for diff, i, rgb in changes:
-                            q_rgb = (rgb[0] & 0xF8, rgb[1] & 0xF8, rgb[2] & 0xF8)
+                            q_rgb = rgb if in_fast_fx else (rgb[0] & 0xFC, rgb[1] & 0xFC, rgb[2] & 0xFC)
                             color_groups[q_rgb].append((i, rgb))
 
                         sent_count = 0
