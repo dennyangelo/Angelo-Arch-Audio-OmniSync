@@ -477,14 +477,14 @@
             "effect": {
                 "config": {
                     "advanced": true,
-                    "background_brightness": 0.38,
+                    "background_brightness": 0.33,
                     "background_color": "#663a00",
                     "blur": 1.45,
                     "brightness": 1.0,
                     "diag": true,
                     "flip": false,
                     "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
-                    "gradient_roll": 6.32,
+                    "gradient_roll": 3.88,
                     "mirror": false,
                     "rgb_mix": 0
                 },
@@ -735,14 +735,14 @@
                 "wavelength": {
                     "config": {
                         "advanced": true,
-                        "background_brightness": 0.38,
+                        "background_brightness": 0.33,
                         "background_color": "#663a00",
                         "blur": 1.45,
                         "brightness": 1.0,
                         "diag": true,
                         "flip": false,
                         "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
-                        "gradient_roll": 6.32,
+                        "gradient_roll": 3.88,
                         "mirror": false,
                         "rgb_mix": 0
                     },
@@ -1578,14 +1578,14 @@
             "effect": {
                 "config": {
                     "advanced": true,
-                    "background_brightness": 0.4,
+                    "background_brightness": 0.41,
                     "background_color": "#544950",
-                    "blur": 0.78,
+                    "blur": 0.75,
                     "brightness": 1.0,
                     "diag": false,
                     "flip": false,
                     "gradient": "linear-gradient(90deg, #544950 0%, #663a00 20%, #ffb200 74%, #ffffff 100%)",
-                    "gradient_roll": 4.5,
+                    "gradient_roll": 7.42,
                     "mirror": false,
                     "rgb_mix": 0
                 },
@@ -1613,14 +1613,14 @@
                 "wavelength": {
                     "config": {
                         "advanced": true,
-                        "background_brightness": 0.4,
+                        "background_brightness": 0.41,
                         "background_color": "#544950",
-                        "blur": 0.78,
+                        "blur": 0.75,
                         "brightness": 1.0,
                         "diag": false,
                         "flip": false,
                         "gradient": "linear-gradient(90deg, #544950 0%, #663a00 20%, #ffb200 74%, #ffffff 100%)",
-                        "gradient_roll": 4.5,
+                        "gradient_roll": 7.42,
                         "mirror": false,
                         "rgb_mix": 0
                     },
@@ -1662,14 +1662,14 @@
             "effect": {
                 "config": {
                     "advanced": true,
-                    "background_brightness": 0.38,
+                    "background_brightness": 0.33,
                     "background_color": "#663a00",
                     "blur": 1.45,
                     "brightness": 1.0,
                     "diag": true,
                     "flip": false,
                     "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
-                    "gradient_roll": 6.32,
+                    "gradient_roll": 3.88,
                     "mirror": false,
                     "rgb_mix": 0
                 },
@@ -1679,14 +1679,14 @@
                 "wavelength": {
                     "config": {
                         "advanced": true,
-                        "background_brightness": 0.38,
+                        "background_brightness": 0.33,
                         "background_color": "#663a00",
                         "blur": 1.45,
                         "brightness": 1.0,
                         "diag": true,
                         "flip": false,
                         "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
-                        "gradient_roll": 6.32,
+                        "gradient_roll": 3.88,
                         "mirror": false,
                         "rgb_mix": 0
                     },
