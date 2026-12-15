@@ -49,16 +49,16 @@ PALETTES = {
 
 ACTIVE_PALETTE = None
 ACTIVE_COLOR_NAME = "geen"
-BG_HEX = "#2b2429"
-BG_BRIGHTNESS = 0.24
+BG_HEX = "#443a40"
+BG_BRIGHTNESS = 0.33
 for arg in sys.argv:
     if arg.startswith("--bg="):
         val = arg.split("=", 1)[1].strip()
         if val.startswith("#") and len(val) == 7:
             BG_HEX = val
         elif val.lower() in ("off", "black", "zwart", "none"):
-            BG_HEX = "#2b2429"
-            BG_BRIGHTNESS = 0.24
+            BG_HEX = "#443a40"
+            BG_BRIGHTNESS = 0.33
     elif arg.startswith("--bg-bright="):
         try:
             BG_BRIGHTNESS = max(0.0, min(1.0, float(arg.split("=", 1)[1])))
@@ -297,7 +297,7 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
                 cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
                 cfg["brightness"] = 1.0
-                cfg["background_color"] = BG_HEX
+                cfg["background_color"] = "#000000" if "g502" in vid.lower() else BG_HEX
                 cfg["background_brightness"] = round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
                 if "beat_decay" in cfg:
                     cfg["beat_decay"] = round(max(0.16, 0.55 - climax_level * 0.38), 2)
@@ -305,8 +305,8 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 etype = orig_type if orig_type not in ("spectrum", "wavelength") else "power"
                 cfg["gradient"] = mouse_grad
                 cfg["color"] = "#ffffff" if climax_level >= 0.72 else hex_mid
-                cfg["background_color"] = BG_HEX
-                cfg["background_brightness"] = BG_BRIGHTNESS
+                cfg["background_color"] = "#000000" if "g502" in vid.lower() else BG_HEX
+                cfg["background_brightness"] = 0.0 if "g502" in vid.lower() else BG_BRIGHTNESS
                 cfg["brightness"] = 1.0
                 cfg["threshold"] = 0.08
                 cfg["beat_decay"] = round(max(0.22, 0.50 - climax_level * 0.25), 2)
