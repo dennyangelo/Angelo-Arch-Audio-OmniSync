@@ -158,6 +158,22 @@ def map_to_palette(r, g, b):
         t = smoothstep((lum - 0.60) / 0.40)
         return lerp_color(c_mid, c_light, t)
 
+def is_custom_ui_effect():
+    try:
+        import json, urllib.request
+        req = urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=0.15)
+        data = json.loads(req.read().decode())
+        virts = data.get("virtuals", {})
+        items = virts.values() if isinstance(virts, dict) else virts
+        for v in items:
+            name = (v.get("id", "") + " " + v.get("config", {}).get("name", "")).lower()
+            if "govee" in name:
+                etype = (v.get("effect") or {}).get("type", "")
+                return bool(etype) and etype.lower() != "dennyangelo"
+    except Exception:
+        pass
+    return False
+
 def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
     if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
         return r, g, b, 0.0
@@ -408,6 +424,8 @@ async def main():
                         dt = min(0.1, max(0.001, now - last_frame_time))
                         last_frame_time = now
                         frame_counter += 1
+                        if frame_counter % 60 == 1:
+                            map_to_govee_palette.passthrough = is_custom_ui_effect()
 
                         raw_count = max(1, (len(latest_data) - 10) // 3)
                         num_pixels = 15 if raw_count > 1 else 1

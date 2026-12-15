@@ -3,12 +3,25 @@ import voluptuous as vol
 from ledfx.effects.audio import AudioReactiveEffect
 from ledfx.effects.gradient import GradientEffect
 
+DEFAULT_GRADIENT = "linear-gradient(90deg, #1a1200 0%, #eab308 55%, #ffffff 100%)"
+DEFAULT_BG = "#261c00"
+
 class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
     NAME = "Dennyangelo"
     CATEGORY = "Atmospheric"
     HIDDEN_KEYS = ["gradient_roll"]
 
-    CONFIG_SCHEMA = vol.Schema({
+    CONFIG_SCHEMA = GradientEffect.CONFIG_SCHEMA.extend({
+        vol.Optional(
+            "gradient",
+            description="Kleurenverloop voor audio-reactie",
+            default=DEFAULT_GRADIENT,
+        ): str,
+        vol.Optional(
+            "background_color",
+            description="Achtergrondkleur",
+            default=DEFAULT_BG,
+        ): str,
         vol.Optional(
             "brightness",
             description="Maximale helderheid",
@@ -33,10 +46,10 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
 
     def on_activate(self, pixel_count):
         self.energy = 0.0
-        self.r = np.zeros(pixel_count)
+        super().on_activate(pixel_count)
 
     def config_updated(self, config):
-        pass
+        super().config_updated(config)
 
     def audio_data_updated(self, data):
         try:
@@ -62,4 +75,5 @@ class DennyangeloAudioEffect(AudioReactiveEffect, GradientEffect):
         intensity = np.clip(1.0 - (dist / spread), 0.0, 1.0) ** 1.3
         bg = self._config["background_brightness"]
         levels = np.clip(bg + intensity * (1.0 - bg), 0.0, 1.0)
-        self.pixels = self.get_gradient_color_vectorized1d(levels)
+        colors = self.get_gradient_color_vectorized1d(levels)
+        self.pixels = colors * self._config["brightness"]
