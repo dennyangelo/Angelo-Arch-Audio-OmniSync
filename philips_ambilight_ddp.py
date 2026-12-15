@@ -9,7 +9,9 @@ import urllib.request
 IPS = ["192.168.2.30", "192.168.2.20"]
 TV_PORT = 1925
 DDP_PORT = 4049
-MIN_INTERVAL = 0.06
+MIN_INTERVAL = 0.045
+MIN_LUMA = 42          # Voorkomt dat Ambilight ooit volledig op zwart slaat (0-255)
+SMOOTH_ALPHA = 0.45    # Vloeiende overgang tussen frames (lager = zachter, hoger = sneller)
 
 def find_ip() -> str:
     for ip in IPS:
@@ -66,11 +68,35 @@ def ensure_mode() -> str:
 
 topo = get_json("ambilight/topology") or {"left": 3, "top": 6, "right": 3, "bottom": 0}
 SIDES = [s for s in ("left", "top", "right", "bottom") if topo.get(s, 0) > 0]
+last_hue = [180.0, 120.0, 255.0]
+smoothed_px = {}
+
+def apply_floor_and_smooth(idx: int, r: int, g: int, b: int) -> dict:
+    global last_hue
+    peak = max(r, g, b)
+    if peak >= 20:
+        last_hue = [float(r), float(g), float(b)]
+    if peak < MIN_LUMA:
+        hue_peak = max(last_hue) or 1.0
+        scale = MIN_LUMA / hue_peak
+        tr, tg, tb = last_hue[0] * scale, last_hue[1] * scale, last_hue[2] * scale
+    else:
+        tr, tg, tb = float(r), float(g), float(b)
+
+    prev = smoothed_px.get(idx)
+    if prev is None:
+        sr, sg, sb = tr, tg, tb
+    else:
+        sr = prev[0] + SMOOTH_ALPHA * (tr - prev[0])
+        sg = prev[1] + SMOOTH_ALPHA * (tg - prev[1])
+        sb = prev[2] + SMOOTH_ALPHA * (tb - prev[2])
+    smoothed_px[idx] = (sr, sg, sb)
+    return {"r": int(round(sr)), "g": int(round(sg)), "b": int(round(sb))}
 
 def send_leds(rgb_bytes: bytes) -> None:
     n_px = max(1, len(rgb_bytes) // 3)
     px = [
-        {"r": rgb_bytes[i * 3], "g": rgb_bytes[i * 3 + 1], "b": rgb_bytes[i * 3 + 2]}
+        apply_floor_and_smooth(i, rgb_bytes[i * 3], rgb_bytes[i * 3 + 1], rgb_bytes[i * 3 + 2])
         for i in range(n_px)
     ]
     layer1 = {}
@@ -83,7 +109,8 @@ def send_leds(rgb_bytes: bytes) -> None:
             idx = min(n_px - 1, int((cursor / total_slots) * n_px))
             layer1[s][str(i)] = px[idx]
             cursor += 1
-    post_json("ambilight/cached", {"layer1": layer1})
+    if not post_json("ambilight/cached", {"layer1": layer1}):
+        ensure_mode()
 
 def handle_exit(signum, frame):
     try:
@@ -104,11 +131,11 @@ def main() -> None:
     sock.bind(("0.0.0.0", DDP_PORT))
     sock.settimeout(0.5)
 
-    print(f"Ambilight DDP gekoppeld aan {TV_IP}:{DDP_PORT} | mode={cur_mode} | topo={topo}", flush=True)
+    print(f"Ambilight DDP gekoppeld aan {TV_IP}:{DDP_PORT} | mode={cur_mode} | floor={MIN_LUMA}", flush=True)
     last = 0.0
     while True:
         now = time.monotonic()
-        if (now - last_mode_check) > 2.5:
+        if (now - last_mode_check) > 8.0:
             if get_json("ambilight/mode").get("current") == "internal":
                 ensure_mode()
             last_mode_check = now
