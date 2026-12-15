@@ -138,9 +138,10 @@ def lerp_float(c1, c2, t):
 def shift_hue_within_palette(rgb, zone_group, frame_counter, tempo_mult, energy_boost):
     r, g, b = rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
-    max_swing = 0.005 if (0.11 <= h <= 0.22) else 0.010
-    swing = max_swing * (0.4 + 0.6 * energy_boost)
-    wave = math.sin(frame_counter * 0.14 + zone_group * 0.55)
+    max_swing = 0.016 if (0.11 <= h <= 0.22) else 0.030
+    swing = (max_swing * 0.65) + (max_swing * 0.55 * energy_boost)
+    # Groepeer per 3 LEDs zodat BLE-pakketten samengevoegd worden (veel hogere echte FPS!)
+    wave = math.sin(frame_counter * 1.15 * tempo_mult + zone_group * 1.4)
     h_shifted = (h + wave * swing) % 1.0
     nr, ng, nb = colorsys.hsv_to_rgb(h_shifted, s, v)
     return (int(nr * 255), int(ng * 255), int(nb * 255))
@@ -187,7 +188,7 @@ def should_bypass_yellow_palette():
 
 def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
     if should_bypass_yellow_palette():
-        return (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))), 0.0)
+        return max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))), 0.0
     if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
         return r, g, b, 0.0
 
@@ -201,15 +202,16 @@ def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, p
         raw_mid = lerp_color(c_dark, c_mid, smoothstep((lum - 0.24) / 0.76))
         base_col = shift_hue_within_palette(raw_mid, zone_group, frame_counter, tempo_mult, climax_level)
 
-    # Witte knipper-FX ALLEEN op het allerheftigste climax-moment
-    if climax_level > 0.45 and not strobe_on:
-        base_col = lerp_color(base_col, c_dark, 0.78)
-        base_col = (int(base_col[0] * 0.42), int(base_col[1] * 0.42), int(base_col[2] * 0.42))
+    # Snelle kleur-knippering bij hoge punch/climax
+    if (kick_env > 0.28 or climax_level > 0.32) and not strobe_on:
+        dip_amount = min(0.82, 0.48 + climax_level * 0.34)
+        base_col = lerp_color(base_col, c_dark, dip_amount)
+        base_col = (int(base_col[0] * 0.50), int(base_col[1] * 0.50), int(base_col[2] * 0.50))
 
     # Directe, felle witte kick- & piek-doorbraak (niet meer geblokkeerd door strobe_on op kicks!)
     pixel_peak = smoothstep(max(0.0, (lum - 0.34) / 0.50))
-    kick_white = (kick_env * 0.95 * pixel_peak) if (climax_level > 0.40 or kick_env > 0.45) else 0.0
-    climax_white = (smoothstep(max(0.0, (climax_level - 0.45) / 0.45)) * (0.55 + 0.45 * pixel_peak)) if strobe_on else 0.0
+    kick_white = kick_env * (0.65 + 0.35 * climax_level) * (0.45 + 0.55 * pixel_peak)
+    climax_white = (smoothstep(max(0.0, (climax_level - 0.42) / 0.58)) * pixel_peak) if strobe_on else 0.0
     white_amount = min(1.0, max(kick_white, climax_white))
 
     if white_amount > 0.01:
@@ -260,10 +262,6 @@ def build_mouse_gradient(hex_dark, hex_mid, climax_level):
     return f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 55%, #ffffff 100%)"
 
 def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
-    if tempo_mult != 1.0 or climax_level != 0.0:
-        return
-    if should_bypass_yellow_palette():
-        return
     stock_file = os.path.expanduser("~/ledfx_stock.json")
     base = "http://" + "127.0.0.1" + ":8888/api/virtuals"
     if not os.path.exists(stock_file):
@@ -441,29 +439,13 @@ async def main():
                         last_frame_time = now
                         frame_counter += 1
 
-                        raw_count = max(1, (len(latest_data) - 10) // 3)
-                        num_pixels = 15 if raw_count > 1 else 1
+                        num_pixels = min(15, (len(latest_data) - 10) // 3)
                         changes = []
 
-                        # Supersample alle inkomende LedFx-pixels (bijv. 60) vloeiend naar 15 fysieke zones
-                        sampled_rgb = []
                         frame_lums = []
                         for i in range(num_pixels):
-                            start_p = int((i * raw_count) / num_pixels)
-                            end_p = max(start_p + 1, int(((i + 1) * raw_count) / num_pixels))
-                            sr = sg = sb = 0.0
-                            cnt = 0
-                            for p in range(start_p, min(raw_count, end_p)):
-                                idx = 10 + (p * 3)
-                                sr += latest_data[idx]
-                                sg += latest_data[idx + 1]
-                                sb += latest_data[idx + 2]
-                                cnt += 1
-                            avg_r = sr / max(1, cnt)
-                            avg_g = sg / max(1, cnt)
-                            avg_b = sb / max(1, cnt)
-                            sampled_rgb.append((avg_r, avg_g, avg_b))
-                            frame_lums.append(max(avg_r, avg_g, avg_b) / 255.0)
+                            idx = 10 + (i * 3)
+                            frame_lums.append(max(latest_data[idx], latest_data[idx+1], latest_data[idx+2]) / 255.0)
 
                         peak_energy = max(frame_lums) if frame_lums else 0.0
                         mean_energy = (sum(frame_lums) / len(frame_lums)) if frame_lums else 0.0
@@ -574,15 +556,15 @@ async def main():
                         in_fast_fx = (kick_env > 0.20 or climax_level > 0.28 or peak_energy > 0.80)
                         attack_alpha = 0.96 if in_fast_fx else min(0.65, 0.45 * tempo_mult)
                         decay_alpha = 0.78 if in_fast_fx else min(0.35, 0.22 * tempo_mult)
-                        neighbor_blend = 0.06 if in_fast_fx else 0.22
+                        neighbor_blend = 0.04 if in_fast_fx else 0.12
                         fade_progress = smoothstep(min(1.0, (now - connect_time) / SWITCH_FADE_SEC))
 
                         raw_targets = []
                         for i in range(num_pixels):
-                            sr, sg, sb = sampled_rgb[i]
+                            idx = 10 + (i * 3)
                             raw_targets.append(
                                 map_to_govee_palette(
-                                    sr, sg, sb,
+                                    latest_data[idx], latest_data[idx+1], latest_data[idx+2],
                                     kick_env, sub_glow, climax_level, dim_scale, i, frame_counter, strobe_on, tempo_mult
                                 )
                             )
@@ -632,7 +614,7 @@ async def main():
                         # en alle 15 zones in 2-3 pakketten i.p.v. 7+ pakketten worden bijgewerkt!
                         color_groups = defaultdict(list)
                         for diff, i, rgb in changes:
-                            q_rgb = rgb if in_fast_fx else (rgb[0] & 0xFC, rgb[1] & 0xFC, rgb[2] & 0xFC)
+                            q_rgb = (rgb[0] & 0xF8, rgb[1] & 0xF8, rgb[2] & 0xF8)
                             color_groups[q_rgb].append((i, rgb))
 
                         sent_count = 0
