@@ -64,12 +64,17 @@ for arg in sys.argv:
             BG_BRIGHTNESS = max(0.0, min(1.0, float(arg.split("=", 1)[1])))
         except ValueError:
             pass
-for arg in sys.argv:
+for idx, arg in enumerate(sys.argv[1:], start=1):
+    val = None
     if arg.startswith("--color="):
-        val = arg.split("=")[1].lower()
-        if val in PALETTES:
-            ACTIVE_PALETTE = PALETTES[val]
-            ACTIVE_COLOR_NAME = val
+        val = arg.split("=", 1)[1].strip().lower()
+    elif arg == "--color" and idx + 1 < len(sys.argv):
+        val = sys.argv[idx + 1].strip().lower()
+    elif arg.lower() in PALETTES:
+        val = arg.lower()
+    if val and val in PALETTES:
+        ACTIVE_PALETTE = PALETTES[val]
+        ACTIVE_COLOR_NAME = val
 
 def smoothstep(t):
     t = max(0.0, min(1.0, t))
