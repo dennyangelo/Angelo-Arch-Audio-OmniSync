@@ -2,7 +2,7 @@
 function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | off | noleds | <kleur>)'
     set mode ""
     set noleds false
-    set color_arg ""
+    set color_arg "--color=purple"
     set valid_colors rood red oranje orange geel yellow groen green cyaan cyan blauw blue paars purple roze pink
     
     for arg in $argv

@@ -269,12 +269,6 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
         with open(stock_file, "r") as sf:
             stock_data = json.load(sf)
 
-        if ACTIVE_PALETTE is None:
-            for vid, eff in stock_data.items():
-                if eff.get("type"):
-                    put_ledfx_effect(base, vid, eff["type"], eff.get("config", {}))
-            print("Stock presets hersteld!", flush=True)
-            return
 
         c_dark, c_mid, _ = ACTIVE_PALETTE
         hex_dark = f"#{c_dark[0]:02x}{c_dark[1]:02x}{c_dark[2]:02x}"
