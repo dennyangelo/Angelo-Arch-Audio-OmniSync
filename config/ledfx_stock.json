@@ -2,14 +2,14 @@
   "pro-gaming-keyboard": {
     "config": {
       "advanced": true,
-      "background_brightness": 0.4,
+      "background_brightness": 0.41,
       "background_color": "#544950",
-      "blur": 0.78,
+      "blur": 0.74,
       "brightness": 1.0,
       "diag": true,
       "flip": false,
-      "gradient": "linear-gradient(90deg, #544950 0%, #480c82 16%, #a82dff 52%, #ffffff 78%, #ffffff 100%)",
-      "gradient_roll": 4.5,
+      "gradient": "linear-gradient(90deg, #544950 0%, #663a00 20%, #ffb200 74%, #ffffff 100%)",
+      "gradient_roll": 8.27,
       "mirror": false,
       "rgb_mix": 0
     },
@@ -18,14 +18,14 @@
   "g502-x-plus": {
     "config": {
       "advanced": true,
-      "background_brightness": 0.24,
-      "background_color": "#480c82",
+      "background_brightness": 0.33,
+      "background_color": "#663a00",
       "blur": 1.85,
       "brightness": 1.0,
       "diag": true,
       "flip": false,
-      "gradient": "linear-gradient(90deg, #480c82 0%, #a82dff 55%, #ffffff 92%, #480c82 100%)",
-      "gradient_roll": 2.4,
+      "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
+      "gradient_roll": 7.19,
       "mirror": false,
       "rgb_mix": 0
     },

@@ -299,14 +299,14 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
 
             if is_logo:
                 etype = "power"
-                cfg["gradient"] = mouse_grad
+                cfg["gradient"] = f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 35%, #ffffff 68%, #ffffff 100%)"
                 cfg["sparks_color"] = "#ffffff"
                 cfg["bass_decay_rate"] = 0.08
-                cfg["sparks_decay_rate"] = 0.18
-                cfg["blur"] = 5.0
+                cfg["sparks_decay_rate"] = 0.16
+                cfg["blur"] = 0.0
                 cfg["brightness"] = 1.0
-                cfg["background_color"] = "#000000"
-                cfg["background_brightness"] = 0.14
+                cfg["background_color"] = hex_mid
+                cfg["background_brightness"] = 0.45
                 cfg["mirror"] = True
             elif is_keyboard:
                 etype = "wavelength"
