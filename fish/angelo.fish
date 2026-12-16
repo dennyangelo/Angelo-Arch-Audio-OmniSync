@@ -53,32 +53,7 @@ end
 openrgb --client 127.0.0.1:6742 --mode direct >/dev/null 2>&1
 
 test -f ~/.ledfx/config.json.golden; and cp ~/.ledfx/config.json.golden ~/.ledfx/config.json
-python3 -c '
-import json, pathlib, subprocess
-try:
-out = subprocess.check_output(["openrgb", "--client", "127.0.0.1:6742", "--list-devices"], timeout=3).decode(errors="ignore")
-id_map = {}
-for line in out.splitlines():
-if ": " in line and line.split(": ", 1)[0].strip().isdigit():
-idx, name = line.split(": ", 1)
-idx = int(idx.strip())
-low = name.lower()
-if "keyboard" in low and "pro-gaming-keyboard" not in id_map:
-id_map["pro-gaming-keyboard"] = idx
-elif "g502" in low and "g502-x-plus" not in id_map:
-id_map["g502-x-plus"] = idx
-elif "asrock" in low and "asrock-b650m-pro-rs" not in id_map:
-id_map["asrock-b650m-pro-rs"] = idx
-cfg_p = pathlib.Path.home() / ".ledfx/config.json"
-if cfg_p.exists() and id_map:
-cfg = json.loads(cfg_p.read_text())
-for d in cfg.get("devices", []):
-if d.get("id") in id_map:
-d["config"]["openrgb_id"] = id_map[d["id"]]
-cfg_p.write_text(json.dumps(cfg, indent=2))
-except Exception as e:
-print("OpenRGB check waarschuwing:", e)
-'
+python3 ~/govee-ledfx-sync/sync_openrgb_ids.py
 
 bluetoothctl power on >/dev/null 2>&1
 
@@ -180,15 +155,6 @@ bash -c 'while pgrep -f ledfx >/dev/null; do ~/route_yt_bus.sh; sleep 2; done' >
 disown 2>/dev/null
 end
 
-python3 -c '
-import json, urllib.request
-try:
-data = json.loads(urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=2).read())
-v = data.get("virtuals", {})
-status = {k: (val.get("active"), val.get("streaming")) for k, val in v.items() if val.get("active")}
-print("Status actieve devices:", status)
-except Exception as e:
-print("Kon virtual status niet uitlezen:", e)
-'
+python3 ~/govee-ledfx-sync/sync_openrgb_ids.py status
 echo "Klaar! Modus: $mode (noleds: $noleds $color_arg)"
 end
