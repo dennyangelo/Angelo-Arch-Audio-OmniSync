@@ -2198,15 +2198,15 @@
         "type": "wavelength",
         "config": {
           "advanced": true,
-          "background_brightness": 0.25,
-          "background_color": "#663a00",
-          "blur": 3.0,
-          "brightness": 0.85,
+          "background_brightness": 0.2,
+          "background_color": "#6e1a00",
+          "blur": 5.0,
+          "brightness": 0.8,
           "diag": true,
           "flip": false,
-          "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
-          "gradient_roll": 3.76,
-          "mirror": false,
+          "gradient": "linear-gradient(90deg, #6e1a00 0%, #ff5f00 55%, #ffffff 92%, #6e1a00 100%)",
+          "gradient_roll": 4.28,
+          "mirror": true,
           "rgb_mix": 0
         }
       },

@@ -30,6 +30,8 @@ def sync_ids():
                 if d.get("id") in id_map:
                     d["config"]["openrgb_id"] = id_map[d["id"]]
             cfg_p.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            for idx in id_map.values():
+                subprocess.run(["openrgb", "--client", "127.0.0.1:6742", "--device", str(idx), "--mode", "direct"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
         print("OpenRGB check waarschuwing:", e)
 
