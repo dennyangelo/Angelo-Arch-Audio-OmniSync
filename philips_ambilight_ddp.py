@@ -8,9 +8,8 @@ import urllib.request
 
 IPS = ["192.168.2.30", "192.168.2.20"]
 TV_PORT = 1925
-DDP_PORT = 4048
-MIN_INTERVAL = 0.08
-
+DDP_PORT = 4049
+MIN_INTERVAL = 0.06
 
 def find_ip() -> str:
     for ip in IPS:
@@ -21,13 +20,19 @@ def find_ip() -> str:
             pass
     return IPS[0]
 
-
 TV_IP = find_ip()
 conn = http.client.HTTPConnection(TV_IP, TV_PORT, timeout=0.4)
+TARGET_MODE = "manual"
 
+def get_json(path: str) -> dict:
+    try:
+        with urllib.request.urlopen(f"http://{TV_IP}:{TV_PORT}/6/{path}", timeout=0.6) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return {}
 
-def post_json(path: str, payload: dict) -> None:
-    global conn
+def post_json(path: str, payload: dict) -> bool:
+    global conn, TV_IP
     body = json.dumps(payload).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
@@ -37,33 +42,48 @@ def post_json(path: str, payload: dict) -> None:
     for _ in range(2):
         try:
             conn.request("POST", f"/6/{path}", body=body, headers=headers)
-            conn.getresponse().read()
-            return
+            resp = conn.getresponse()
+            resp.read()
+            return 200 <= resp.status < 300
         except Exception:
             try:
                 conn.close()
             except Exception:
                 pass
+            TV_IP = find_ip()
             conn = http.client.HTTPConnection(TV_IP, TV_PORT, timeout=0.4)
+    return False
 
+def ensure_mode() -> str:
+    global TARGET_MODE
+    for mode in (TARGET_MODE, "expert", "manual"):
+        post_json("ambilight/mode", {"current": mode})
+        cur = get_json("ambilight/mode").get("current")
+        if cur in ("manual", "expert"):
+            TARGET_MODE = cur
+            return cur
+    return "internal"
+
+topo = get_json("ambilight/topology") or {"left": 3, "top": 6, "right": 3, "bottom": 0}
+SIDES = [s for s in ("left", "top", "right", "bottom") if topo.get(s, 0) > 0]
 
 def send_leds(rgb_bytes: bytes) -> None:
-    left = {
-        str(i): {"r": rgb_bytes[i * 3], "g": rgb_bytes[i * 3 + 1], "b": rgb_bytes[i * 3 + 2]}
-        for i in range(3)
-        if i * 3 + 2 < len(rgb_bytes)
-    }
-    right = {
-        str(i): {
-            "r": rgb_bytes[(3 + i) * 3],
-            "g": rgb_bytes[(3 + i) * 3 + 1],
-            "b": rgb_bytes[(3 + i) * 3 + 2],
-        }
-        for i in range(3)
-        if (3 + i) * 3 + 2 < len(rgb_bytes)
-    }
-    post_json("ambilight/cached", {"layer1": {"left": left, "right": right}})
-
+    n_px = max(1, len(rgb_bytes) // 3)
+    px = [
+        {"r": rgb_bytes[i * 3], "g": rgb_bytes[i * 3 + 1], "b": rgb_bytes[i * 3 + 2]}
+        for i in range(n_px)
+    ]
+    layer1 = {}
+    total_slots = sum(topo.get(s, 0) for s in SIDES) or 1
+    cursor = 0
+    for s in SIDES:
+        cnt = topo.get(s, 0)
+        layer1[s] = {}
+        for i in range(cnt):
+            idx = min(n_px - 1, int((cursor / total_slots) * n_px))
+            layer1[s][str(i)] = px[idx]
+            cursor += 1
+    post_json("ambilight/cached", {"layer1": layer1})
 
 def handle_exit(signum, frame):
     try:
@@ -73,21 +93,25 @@ def handle_exit(signum, frame):
         pass
     sys.exit(0)
 
-
 def main() -> None:
     signal.signal(signal.SIGINT, handle_exit)
     signal.signal(signal.SIGTERM, handle_exit)
 
-    post_json("ambilight/mode", {"current": "manual"})
+    cur_mode = ensure_mode()
+    last_mode_check = time.monotonic()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("0.0.0.0", DDP_PORT))
     sock.settimeout(0.5)
 
-    print(f"Ambilight DDP gekoppeld aan {TV_IP} op 127.0.0.1:{DDP_PORT} (6 LEDs)", flush=True)
+    print(f"Ambilight DDP gekoppeld aan {TV_IP}:{DDP_PORT} | mode={cur_mode} | topo={topo}", flush=True)
     last = 0.0
     while True:
+        now = time.monotonic()
+        if (now - last_mode_check) > 2.5:
+            if get_json("ambilight/mode").get("current") == "internal":
+                ensure_mode()
+            last_mode_check = now
         try:
             pkt, _ = sock.recvfrom(4096)
         except TimeoutError:
@@ -99,7 +123,6 @@ def main() -> None:
         if len(pkt) > hlen:
             last = now
             send_leds(pkt[hlen:])
-
 
 if __name__ == "__main__":
     main()

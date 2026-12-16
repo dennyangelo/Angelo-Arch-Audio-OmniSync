@@ -134,9 +134,6 @@ def start_real_audio_monitor():
                     AUDIO_STATE["kick_punch"] = kick_punch
                     AUDIO_STATE["mid_high"] = mid_high
                     AUDIO_STATE["active"] = True
-                else:
-                    AUDIO_STATE["rms"] = 0.0
-                    AUDIO_STATE["active"] = False
         except Exception:
             AUDIO_STATE["active"] = False
 
@@ -254,11 +251,6 @@ def build_mouse_gradient(hex_dark, hex_mid, climax_level):
         return f"linear-gradient(90deg, {hex_mid} 0%, #ffffff 45%, {hex_dark} 75%, #ffffff 100%)"
     return f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 55%, #ffffff 100%)"
 
-
-if "--bg" in sys.argv or "bg" in sys.argv:
-    BG_HEX = "#ffffff"
-    BG_BRIGHTNESS = 0.18
-
 def wait_and_sync_ledfx_devices(tempo_mult=1.0, climax_level=0.0):
     for _ in range(30):
         try:
@@ -285,11 +277,8 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
         dyn_grad = build_dynamic_white_gradient(hex_dark, hex_mid, climax_level)
         mouse_grad = build_mouse_gradient(hex_dark, hex_mid, climax_level)
 
-        skip_hue = ("--no-hue" in sys.argv or "--no-govee" in sys.argv)
         for vid, eff in stock_data.items():
             if vid == "govee-h6125":
-                continue
-            if skip_hue and ("philips" in vid.lower() or "hue" in vid.lower()):
                 continue
             orig_type = eff.get("type")
             if not orig_type:
@@ -316,16 +305,16 @@ def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
                 cfg["flip"] = False
                 cfg["diag"] = True
                 cfg["rgb_mix"] = 0
-                cfg["background_color"] = "#ffffff" if ("--bg" in sys.argv or "bg" in sys.argv) else hex_dark
-                cfg["background_brightness"] = 0.45 if ("--bg" in sys.argv or "bg" in sys.argv) else round(min(0.60, 0.32 + climax_level * 0.25), 2)
+                cfg["background_color"] = hex_dark
+                cfg["background_brightness"] = round(min(0.60, 0.32 + climax_level * 0.25), 2)
             else:
                 etype = "wavelength"
                 cfg["gradient"] = dyn_grad
                 cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
                 cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
                 cfg["brightness"] = 1.0
-                cfg["background_color"] = "#ffffff" if ("--bg" in sys.argv or "bg" in sys.argv) else BG_HEX
-                cfg["background_brightness"] = 0.45 if ("--bg" in sys.argv or "bg" in sys.argv) else round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
+                cfg["background_color"] = BG_HEX
+                cfg["background_brightness"] = round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
 
             put_ledfx_effect(base, vid, etype, cfg)
 
@@ -385,36 +374,8 @@ async def main():
         await turn_off_strip()
         return
 
-    if "--no-govee" in sys.argv:
-        print("No-Govee modus actief: vloeiende FX + static bg fallback.", flush=True)
-        bg_on = ("--bg" in sys.argv or "bg" in sys.argv)
-        last_mode = None
-        silent_since = 0.0
-        while True:
-            try:
-                urllib.request.urlopen("http://127.0.0.1:8888/api/info", timeout=0.25)
-            except Exception:
-                await asyncio.sleep(0.25)
-                continue
-            rms = AUDIO_STATE.get("rms", 0.0)
-            now = time.time()
-            if bg_on and rms < 0.002:
-                if silent_since == 0.0:
-                    silent_since = now
-                if last_mode != "bg" and (now - silent_since) >= 0.45:
-                    for vid in ("pro-gaming-keyboard", "g502-x-plus"):
-                        put_ledfx_effect("http://127.0.0.1:8888/api/virtuals", vid, "singleColor", {"color": "#737373", "brightness": 1.0})
-                    last_mode = "bg"
-            else:
-                silent_since = 0.0
-                if last_mode != "fx":
-                    sync_ledfx_devices_color(1.2, 0.55)
-                    last_mode = "fx"
-            await asyncio.sleep(0.15)
-
     sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("::", UDP_PORT))
     sock.setblocking(False)
 
