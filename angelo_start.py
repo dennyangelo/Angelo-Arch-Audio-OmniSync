@@ -69,8 +69,16 @@ def room_lights_off() -> None:
 
 
 def kill_procs(patterns: list[str]) -> None:
+    my_pids = {os.getpid(), os.getppid()}
     for pat in patterns:
-        subprocess.run(["pkill", "-9", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out = subprocess.run(["pgrep", "-f", pat], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            pid = int(line.strip())
+            if pid not in my_pids:
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
     subprocess.run(["fuser", "-k", "4049/udp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
