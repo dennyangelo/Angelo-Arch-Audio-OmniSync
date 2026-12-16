@@ -101,6 +101,7 @@ def main() -> None:
     last_mode_check = time.monotonic()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("0.0.0.0", DDP_PORT))
     sock.settimeout(0.5)
 
