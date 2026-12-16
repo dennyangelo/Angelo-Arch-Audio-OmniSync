@@ -22,22 +22,22 @@ NOLEDS_ACTIVE = ("pro-gaming-keyboard", "g502-x-plus")
 NOLEDS_INACTIVE = ("philips-ambilight-tv", "govee-h6125")
 
 COLOR_GRADIENTS = {
-    "rood": "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(180, 0, 20) 100%)",
-    "red": "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(180, 0, 20) 100%)",
-    "oranje": "linear-gradient(90deg, rgb(255, 110, 0) 0%, rgb(255, 40, 0) 100%)",
-    "orange": "linear-gradient(90deg, rgb(255, 110, 0) 0%, rgb(255, 40, 0) 100%)",
-    "geel": "linear-gradient(90deg, rgb(255, 215, 0) 0%, rgb(255, 140, 0) 100%)",
-    "yellow": "linear-gradient(90deg, rgb(255, 215, 0) 0%, rgb(255, 140, 0) 100%)",
-    "groen": "linear-gradient(90deg, rgb(0, 255, 80) 0%, rgb(0, 160, 60) 100%)",
-    "green": "linear-gradient(90deg, rgb(0, 255, 80) 0%, rgb(0, 160, 60) 100%)",
-    "cyaan": "linear-gradient(90deg, rgb(0, 255, 255) 0%, rgb(0, 130, 255) 100%)",
-    "cyan": "linear-gradient(90deg, rgb(0, 255, 255) 0%, rgb(0, 130, 255) 100%)",
-    "blauw": "linear-gradient(90deg, rgb(0, 90, 255) 0%, rgb(60, 0, 255) 100%)",
-    "blue": "linear-gradient(90deg, rgb(0, 90, 255) 0%, rgb(60, 0, 255) 100%)",
-    "paars": "linear-gradient(90deg, rgb(180, 0, 255) 0%, rgb(90, 0, 220) 100%)",
-    "purple": "linear-gradient(90deg, rgb(180, 0, 255) 0%, rgb(90, 0, 220) 100%)",
-    "roze": "linear-gradient(90deg, rgb(255, 20, 147) 0%, rgb(190, 0, 255) 100%)",
-    "pink": "linear-gradient(90deg, rgb(255, 20, 147) 0%, rgb(190, 0, 255) 100%)",
+    "rood": "linear-gradient(90deg, #ff0000 0%, #ffffff 100%)",
+    "red": "linear-gradient(90deg, #ff0000 0%, #ffffff 100%)",
+    "oranje": "linear-gradient(90deg, #ff6e00 0%, #ffffff 100%)",
+    "orange": "linear-gradient(90deg, #ff6e00 0%, #ffffff 100%)",
+    "geel": "linear-gradient(90deg, #ffd700 0%, #ffffff 100%)",
+    "yellow": "linear-gradient(90deg, #ffd700 0%, #ffffff 100%)",
+    "groen": "linear-gradient(90deg, #00ff50 0%, #ffffff 100%)",
+    "green": "linear-gradient(90deg, #00ff50 0%, #ffffff 100%)",
+    "cyaan": "linear-gradient(90deg, #00ffff 0%, #ffffff 100%)",
+    "cyan": "linear-gradient(90deg, #00ffff 0%, #ffffff 100%)",
+    "blauw": "linear-gradient(90deg, #005aff 0%, #ffffff 100%)",
+    "blue": "linear-gradient(90deg, #005aff 0%, #ffffff 100%)",
+    "paars": "linear-gradient(90deg, #b400ff 0%, #ffffff 100%)",
+    "purple": "linear-gradient(90deg, #b400ff 0%, #ffffff 100%)",
+    "roze": "linear-gradient(90deg, #ff1493 0%, #ffffff 100%)",
+    "pink": "linear-gradient(90deg, #ff1493 0%, #ffffff 100%)",
 }
 
 
@@ -101,7 +101,8 @@ def main() -> None:
     bg_flag = sys.argv[4] if len(sys.argv) > 4 else ""
     led_flag = "--fast" if mode == "koptelefoon" else ""
 
-    kill_procs(["govee_ledfx.py", "philips_ambilight_ddp.py", "ledfx", "route_yt_bus.sh", "parec"])
+    kill_procs(["govee_ledfx.py", "govee-env", "philips_ambilight_ddp.py", "ledfx", "route_yt_bus.sh", "parec"])
+    time.sleep(0.3)
     for _ in range(25):
         if not tcp_open(8888, 0.1):
             break
@@ -115,35 +116,18 @@ def main() -> None:
     if os.path.isfile(LEDFX_GOLDEN):
         shutil.copy2(LEDFX_GOLDEN, LEDFX_CFG)
 
-    if not tcp_open(6742, 0.2):
-        subprocess.run(["pkill", "-9", "-f", "openrgb"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(0.2)
+    has_orgb = subprocess.run(["pgrep", "-x", "openrgb"], stdout=subprocess.DEVNULL).returncode == 0
+    if not has_orgb:
         start_bg(["openrgb", "--server", "--server-port", "6742"], os.path.join(HOME, "openrgb.log"))
-        for _ in range(30):
-            if tcp_open(6742, 0.2):
-                time.sleep(0.4)
-                break
-            time.sleep(0.2)
+        time.sleep(1.8)
 
     if noleds:
         room_lights_off()
-        cmd = [GOVEE_PY, GOVEE_SCRIPT, "--no-govee", "--no-hue", f"--color={color}"]
-        if bg_flag:
-            cmd.append(bg_flag)
-        if led_flag:
-            cmd.append(led_flag)
-        start_bg(cmd, os.path.join(HOME, "govee_ledfx.log"))
     else:
         subprocess.Popen(["fish", "-c", "functions -q tv; and tv wake"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if os.path.isfile(DDP_SCRIPT):
             start_bg(["python3", "-u", DDP_SCRIPT], "/tmp/ambilight_ddp.log")
             time.sleep(0.35)
-        cmd = [GOVEE_PY, GOVEE_SCRIPT, f"--color={color}"]
-        if bg_flag:
-            cmd.append(bg_flag)
-        if led_flag:
-            cmd.append(led_flag)
-        start_bg(cmd, os.path.join(HOME, "govee_ledfx.log"))
 
     env = os.environ.copy()
     env["PULSE_SOURCE"] = "LedFx_Bus.monitor"
@@ -156,19 +140,30 @@ def main() -> None:
         time.sleep(0.2)
     time.sleep(0.4)
 
+    cmd = [GOVEE_PY, GOVEE_SCRIPT, f"--color={color}"]
+    if noleds:
+        cmd.extend(["--no-govee", "--no-hue"])
+    if bg_flag:
+        cmd.append(bg_flag)
+    if led_flag:
+        cmd.append(led_flag)
+    start_bg(cmd, os.path.join(HOME, "govee_ledfx.log"))
+
     http_json("http://127.0.0.1:8888/api/audio", "PUT", {"audio_device": "LedFx_Bus.monitor"})
     active_list = NOLEDS_ACTIVE if noleds else ALL_VIDS
     inactive_list = NOLEDS_INACTIVE if noleds else ()
     grad = COLOR_GRADIENTS.get(color, COLOR_GRADIENTS["purple"])
 
     for vid in active_list:
-        http_json(f"http://127.0.0.1:8888/api/virtuals/{vid}", "PUT", {"active": True})
         vdata = http_json(f"http://127.0.0.1:8888/api/virtuals/{vid}")
         eff = (vdata or {}).get("effect", {})
         if eff and eff.get("type"):
             cfg = dict(eff.get("config", {}))
+            cfg.pop("gradient_name", None)
             cfg["gradient"] = grad
             http_json(f"http://127.0.0.1:8888/api/virtuals/{vid}/effects", "POST", {"type": eff["type"], "config": cfg})
+        http_json(f"http://127.0.0.1:8888/api/virtuals/{vid}", "PUT", {"active": True})
+    time.sleep(0.6)
 
     for vid in inactive_list:
         http_json(f"http://127.0.0.1:8888/api/virtuals/{vid}", "PUT", {"active": False})
