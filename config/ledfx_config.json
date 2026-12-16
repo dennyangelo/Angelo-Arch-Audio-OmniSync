@@ -2195,20 +2195,20 @@
         "transition_time": 0.4
       },
       "effect": {
+        "type": "wavelength",
         "config": {
           "advanced": true,
-          "background_brightness": 0.37,
+          "background_brightness": 0.25,
           "background_color": "#663a00",
-          "blur": 1.45,
-          "brightness": 1.0,
+          "blur": 3.0,
+          "brightness": 0.85,
           "diag": true,
           "flip": false,
           "gradient": "linear-gradient(90deg, #663a00 0%, #ffb200 55%, #ffffff 92%, #663a00 100%)",
-          "gradient_roll": 4.85,
+          "gradient_roll": 3.76,
           "mirror": false,
           "rgb_mix": 0
-        },
-        "type": "wavelength"
+        }
       },
       "effects": {
         "wavelength": {
