@@ -37,6 +37,7 @@ RAINBOW_PEAKS = "--rainbow-peaks" in sys.argv
 RAINBOW = ((255, 0, 0), (255, 120, 0), (255, 200, 0), (0, 255, 0), (0, 199, 140), (0, 0, 255), (128, 0, 128), (255, 0, 178))
 MAX_FPS = 60 if FAST_MODE else 35
 MAX_PACKETS_PER_FRAME = 4 if FAST_MODE else 3
+PACKETS_PER_SECOND = 105        # what the H6125 takes over BLE (35 FPS x 3 packets)
 COLOR_THRESHOLD = 8
 SWITCH_FADE_SEC = 0.55
 
@@ -196,6 +197,7 @@ class StageFx:
             return False
         self.last_fire = now
         self.kick_env, self.kicks = 1.0, self.kicks + 1
+
         if rgb is not None:
             self.flash_rgb, self.flash_level = rgb, level
         return True
@@ -224,8 +226,7 @@ class StageFx:
                 self.mel_at = (float(msg.get("t", now)), float(msg.get("mph", 0.0)), float(msg.get("mps", 0.25)))
                 continue
             if ev == "strobe":
-                self.desk_strobes.append((float(msg.get("t", now)), float(msg.get("level", 1.0))))
-                continue
+                continue        # the keyboard's own strobes: the strip strobes with the TV's kicks only
             if ev == "rise":
                 self.rise = (now, bool(msg.get("on")), float(msg.get("depth", 0.5)), float(msg.get("riser", 0.5)))
                 continue
@@ -243,9 +244,8 @@ class StageFx:
                         # on the predicted beat grid: strip + TV + keyboard strobe on the SAME moment
                         self.grid_at = now
                         fired = self.fire(now, ev[1], ev[2]) or fired
-                    elif now - self.last_fire < 0.35:
-                        self.flash_rgb, self.flash_level = ev[1], ev[2]   # late TV flash: its color only
                     else:
+                        # the director's kick (the TV flashes at this same moment): strip + TV together
                         fired = self.fire(now, ev[1], ev[2]) or fired
                     if ev[3] and now - self.strobe_at > 0.15:
                         self.strobe_at, self.strobe_rgb = now, ev[1]   # heaviest part: strobe with the TV
@@ -285,6 +285,8 @@ class StageFx:
         if prev is not None and key != prev and getattr(self, "_last_out", None) is not None:
             if self._kind in self.INSTANT and not (prev[1] == "strobe_dark" and self._kind == "rise"):
                 self._xfade = None
+            elif prev[1] == "strobe":
+                self._xfade = None                  # after a strobe flash: straight back (no white haze)
             elif prev[1] == "strobe" and self._kind == "strobe_dark":
                 self._xfade = None
             else:
@@ -320,8 +322,8 @@ class StageFx:
             # our own kick detector fires RIGHT AWAY (same moment the keyboard flashes); the
             # director's event for the same kick then only brings its color
             self.kick_seen = seq
-            if now - self.grid_at > 1.2:            # no beat grid running: our own kick, right away
-                self.fire(now)
+            if now - self.live_at > 1.0:            # no director: our own kick, right away
+                self.fire(now)                      # (with the director, only ITS kicks: = the TV's)
             if now - self.synced_at > 3.0:
                 self.flash_rgb, self.flash_level = None, 1.0
         self.lag_env += (self.kick_env - self.lag_env) * min(1.0, dt * 9.0)
@@ -385,13 +387,13 @@ class StageFx:
             rainbow = []
             for c in RAINBOW:
                 rainbow += [c, mid]
-            groove = roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8)
-            colored = roll(rainbow, 2.0, 1.3)
+            groove = roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.4)
+            colored = roll(rainbow, 2.0, 0.5)
             zones = [scale(lerp_color(a, b, self.colorful), level) for a, b in zip(groove, colored)]
         elif st == "synth":
             zones = [scale(c, 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2
                            + 0.2 * bass + 0.3 * k)
-                     for z, c in enumerate(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.6))]
+                     for z, c in enumerate(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.4))]
         else:  # drop: the TRIPPY rainbow (your color between every color) rolling on the tempo,
             # pulsing with the kicks; at the absolute max it melts into white
             cycle = []
@@ -401,9 +403,9 @@ class StageFx:
             level = 0.12 + 0.06 * bass + 0.25 * swell + 0.88 * k                # glow -> 100% on the kick
             # white scene: the rainbow melts into your color's warm tints (gold, not washed-out
             # pastel) and every kick flashes WHITE over it
-            gold = roll([mid, warm, light, mid, cool], 1.0, 0.8)
+            gold = roll([mid, warm, light, mid, cool], 1.0, 0.4)
             zones = [scale(lerp_color(lerp_color(c, g, w), WHITE, w * k), level)
-                     for c, g in zip(roll(cycle, 2.0, 1.3), gold)]
+                     for c, g in zip(roll(cycle, 2.0, 0.5), gold)]
         bri = self.bri
         if now - self.strobe_at < 0.07 and self.strobe_rgb is not None:
             self._kind = "strobe"
@@ -420,17 +422,25 @@ class StageFx:
             else:
                 zones = [scale(z, (1.0 - depth) * 0.5 * bri) for z in zones]
             return [(*zones[i // 3], 1.0) for i in range(15)]
-        if self.flash_rgb is not None and st != "calm":
-            # on each flash the strip takes on the TV's flash color (same moment, same color),
-            # easing back to its own flowing colors as the flash fades
-            tint = 0.65 * k
-            zones = [lerp_color(z, scale(self.flash_rgb, max(z) / 255 + 0.5 * k), tint) for z in zones]
+        # (no tint toward a single flash color: the kick bumps the strip's own gradient, and the TV
+        # computes the same look for its zone, so strip + TV stay one continuous gradient)
         if bri < 0.99:
             zones = [scale(z, bri) for z in zones]       # the desk's fade between stages, together
         return [(*zones[i // 3], 0.0) for i in range(15)]
 
 
 STAGE_FX = None
+TRACE = Path.home() / ".cache" / "angelo" / "trace_on"     # touch it: strip colors -> trace_govee.log
+TRACE = TRACE.exists()
+_trace_at = [0.0]
+
+
+def trace_frame(now, pixels):
+    if now - _trace_at[0] < 0.05:
+        return
+    _trace_at[0] = now
+    with open(Path.home() / ".cache" / "angelo" / "trace_govee.log", "a") as fh:
+        fh.write("%.3f %s\n" % (now, " ".join("%d,%d,%d" % p if p else "-" for p in pixels[::3])))
 
 
 def hue_turn(c, degrees):
@@ -688,8 +698,14 @@ async def run_strip_bridge():
                             # smooth like the keyboard: quick (not instant) rise, soft fall
                             drop = stage_fx.stage == "drop"
                             kicky = drop or stage_fx.stage in ("groove", "build")
-                            attack_alpha = 0.6 if kicky else 0.35           # on the kick: a quick, smooth bump
-                            decay_alpha = 0.22 if kicky else 0.12           # soft tail, no on/off stutter
+                            # the stage look already fades its kicks smoothly (same envelope as the TV):
+                            # light smoothing only, so strip and TV fade out together
+                            attack_alpha = 0.75 if kicky else 0.4
+                            decay_alpha = 0.5 if kicky else 0.25
+                            # stage FX: 5 zones of 3 equal segments -> 5 colors = 5 packets, ALL sent every
+                            # frame (blending neighbors made 15 different colors of which only 3 got
+                            # through per frame: zones updated out of step = stutter)
+                            neighbor_blend = 0.0
                         else:
                             raw_targets = []
                         for i in range(num_pixels if not raw_targets else 0):
@@ -756,8 +772,9 @@ async def run_strip_bridge():
                             color_groups[q_rgb].append((i, rgb))
 
                         sent_count = 0
+                        budget = MAX_PACKETS_PER_FRAME      # BLE takes ~17 ms a packet: 3 keeps ~20 FPS
                         for q_rgb, items in color_groups.items():
-                            if sent_count >= MAX_PACKETS_PER_FRAME:
+                            if sent_count >= budget:
                                 break
                             mask = 0
                             for i, actual_rgb in items:
@@ -771,6 +788,10 @@ async def run_strip_bridge():
                             sent_count += 1
 
                         last_sent = now
+                        # pace by packets, not frames: a frame with 5 packets waits a bit longer
+                        min_interval = max(1.0 / MAX_FPS, sent_count / PACKETS_PER_SECOND)
+                        if TRACE:
+                            trace_frame(now, prev_pixels)
 
                     await asyncio.sleep(0.002)
 

@@ -249,9 +249,9 @@ def calm_zone(dark, mid, light, warm, cool, z, t, loud, bass, mel, mph):
         return tuple(x + (y - x) * k for x, y in zip(a, b))
 
     vol = min(1.0, max(0.0, loud) * 1.6) ** 0.5
-    wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 10.0 - z * 0.7)          # dim layer drifting ->
-    drift = math.sin(t * 2 * math.pi / 22.0 + z * 0.45)                     # slow hue drift
-    base_c = lerp(dark, lerp(mid, warm if drift < 0 else cool, abs(drift) * 0.5), 0.6 + 0.4 * wave)
+    wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 7.0 - z * 0.8)           # opacity wave scrolling ->
+    drift = math.sin(t * 2 * math.pi / 9.0 - z * 0.9)                       # hue scroll: amber <-> lime
+    base_c = lerp(dark, lerp(mid, warm if drift < 0 else cool, abs(drift) * 0.75), 0.55 + 0.45 * wave)
     base_l = 0.025 + (0.04 + 0.07 * wave) * (0.5 + 0.5 * vol)
     # two melody glows over positions -1..5 (strip + TV), easing back and forth, never jumping
     p1 = 2.0 - 3.0 * math.cos(math.pi * mph / 6.0)

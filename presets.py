@@ -256,6 +256,11 @@ class Preset:
             st["shown"] = (h % 256, s_, b)
             st["last_sent"] = now
             tv.set(h, s_, b, delta=delta, speed=speed)
+            if TRACE_ON:
+                rgb = colorsys.hsv_to_rgb((h % 256) / 255, min(1.0, s_ / 255), min(1.0, b / 255))
+                with open(Path.home() / ".cache" / "angelo" / "trace_tv.log", "a") as fh:
+                    fh.write("%.3f shows_at=%.3f %d,%d,%d %s\n" % (now, now + tv.LATENCY,
+                             *(round(c * 255) for c in rgb), st.get("mode")))
 
         def eased(h, s_, b):
             """Right after switching to a calmer mode: glide from what the TV showed to the new
@@ -380,7 +385,7 @@ class Preset:
             if st["index"] % 2:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
-            send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(30, 40, 0), speed=255)
+            send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(0, 0, 0), speed=255)
             self.share_kick(fire_at, f_hue, f_sat * (1.0 - 0.5 * white), 1.0, mode, strobe=True, grid=on_grid)
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
@@ -425,7 +430,7 @@ class Preset:
             c_hue, c_sat = st["flash_color"]
             st["last_bri"] = st["kick_level"]
             st["ease"] = None                                # a kick cuts through any glide
-            send(c_hue, c_sat, st["kick_level"] * dim, delta=(20 if mode == "flash" else 6, 50, 20), speed=255)
+            send(c_hue, c_sat, st["kick_level"] * dim, delta=(0, 0, 0), speed=255)
             self.share_kick(fire_at, (c_hue % 256) / 255, c_sat / 255, st["kick_level"] / 255, mode, grid=on_grid)
             return
 
@@ -470,13 +475,14 @@ class Preset:
         else:
             c_hue, c_sat = hue + sway * 0.6, sat             # your color glow, breathing with the bass
         h_, s_, b_ = eased(c_hue, c_sat, round(level / 10) * 10 * dim)
-        send(h_, s_, b_, delta=(10, 40, 30), speed=80)       # calmer color animation between the kicks
+        send(h_, s_, b_, delta=(0, 0, 0), speed=255)          # exactly the strip's next zone
 
 
 # ---------------------------------------------------------------------------
 # default: the original angelo look (moved here from govee_ledfx.py)
 # ---------------------------------------------------------------------------
 FX_STATE_FILE = Path.home() / ".cache" / "angelo" / "fx_state.json"
+TRACE_ON = (Path.home() / ".cache" / "angelo" / "trace_on").exists()
 
 
 class DefaultPreset(Preset):
@@ -1252,7 +1258,7 @@ class DynamicPreset(Preset):
         phase = ((t - grid[0]) / max(0.2, grid[1])) % 1.0
         return max(0.0, math.cos(2 * math.pi * (phase - 0.5))) ** 6
 
-    def _room_zone(self, ctx, t, bass=0.0):
+    def _room_zone(self, ctx, t, bass=0.0, k=0.0):
         stage = self.room_stage()
         swell = self.offbeat_swell(t, self.shared_grid(time.time()))
         colorful = getattr(self, "colorful", 0.0)
@@ -1294,24 +1300,27 @@ class DynamicPreset(Preset):
             return calm_zone(dark, mid, light, warm, cool, z, t, loud, bass, mel, mph)
         if stage == "pulse":
             d = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 6.0 - z * 0.9)
-            return scale(lerp(mid, warm if d < 0.5 else cool, abs(d - 0.5) * 1.2), 0.07 + 0.12 * d + 0.08 * bass)
+            base = scale(lerp(mid, warm if d < 0.5 else cool, abs(d - 0.5) * 1.2), 0.07 + 0.12 * d + 0.08 * bass)
+            top = scale(lerp(mid, light, 0.3), 0.45 + 0.55 * min(1.0, loud * 1.2))
+            return lerp(base, top, k * 0.5)                  # the bloom reaches the outer zones softer
         if stage in ("groove", "build"):
             peak = white if loud >= 0.85 else lerp(light, mid, 0.3)
-            groove = roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8)
+            groove = roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.4)
             rainbow = []
             for c in self.TV_RAINBOW:
                 rainbow += [c, mid]
-            c = lerp(groove, roll(rainbow, 2.0, 1.3), colorful)   # yellow -> colored, gradually
-            return scale(c, 0.16 + 0.08 * bass + 0.22 * swell)
+            c = lerp(groove, roll(rainbow, 2.0, 0.5), colorful)   # yellow -> colored, gradually
+            return scale(c, 0.16 + 0.08 * bass + 0.22 * swell + 0.78 * k)
         if stage == "synth":
             lvl = 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2 + 0.2 * bass
-            return scale(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.6), lvl)
+            return scale(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.4), lvl + 0.3 * k)
         cycle = []
         for c in self.TV_RAINBOW:
             cycle += [c, mid]
         w = min(1.0, self.white / 0.85)
-        gold = roll([mid, warm, light, mid, cool], 1.0, 0.8)         # white scene: gold between white kicks
-        return scale(lerp(roll(cycle, 2.0, 1.3), gold, w), 0.12 + 0.06 * bass + 0.25 * swell)
+        gold = roll([mid, warm, light, mid, cool], 1.0, 0.4)         # white scene: gold between white kicks
+        c = lerp(lerp(roll(cycle, 2.0, 0.5), gold, w), white, w * k)
+        return scale(c, 0.12 + 0.06 * bass + 0.25 * swell + 0.88 * k)
 
     def shared_grid(self, now):
         """[anchor, period] of the beat grid (seen in the last 3 s) for the off-beat swell."""
@@ -1343,8 +1352,121 @@ class DynamicPreset(Preset):
         tau = 1.5 if target >= 1.0 or target < cur else 4.0   # into color slowly, back + into the drop quick
         self.colorful = cur + (target - cur) * min(1.0, dt / tau)
 
-    def room_zone(self, ctx, t, bass=0.0):
-        return self._room_zone(ctx, t, bass)
+    def room_zone(self, ctx, t, bass=0.0, k=0.0):
+        return self._room_zone(ctx, t, bass, k)
+
+    def room_kick_env(self, t, kicks):
+        """The strip's kick envelope (govee_ledfx.StageFx: 1 on the kick, fading to 10% within
+        `fade` beats), at moment t, from the shared kick moments."""
+        past = [x for x in kicks if x <= t + 1e-3]
+        if not past:
+            return 0.0
+        stage = self.room_stage()
+        fade = 0.55 if stage == "drop" else (0.7 if stage in ("groove", "build") else 0.8)
+        beat = 60.0 / max(60.0, min(200.0, round(self.tempo_now * 128, 1)))
+        return 0.1 ** ((t - max(past)) / (fade * beat))
+
+    def tv_frame(self, ctx, mode, now, beat_seconds=0.47):
+        """The TV = the strip's next zone, ALWAYS: the same formula as govee_ledfx.StageFx (colors,
+        gradient roll, opacity, kick bump + fade, white scene), computed for the moment the TV
+        shows it (its delay ahead), at the same kick moments the strip gets. Build-up: base."""
+        tv = getattr(ctx, "tv_styles", None)
+        beats = getattr(ctx, "beats", None)
+        if mode == "rise" or tv is None or beats is None or not hasattr(beats, "next_on_grid"):
+            return Preset.tv_frame(self, ctx, mode, now, beat_seconds)
+        st = self.__dict__.setdefault("_tvx", {"fired_for": 0.0, "kicks": [], "last_sent": 0.0,
+                                                "sent": None, "strobe": [], "bass": 0.0, "kick_bass": 0.0})
+        lat = tv.LATENCY
+        dim = max(0.05, min(1.0, getattr(ctx, "opacity", 1.0))) * getattr(ctx, "tv_brightness", 1.0)
+
+        def send(rgb, why):
+            h, s_, v = colorsys.rgb_to_hsv(*(max(0.0, min(255.0, c)) / 255 for c in rgb))
+            b = max(8.0, v * 255) * dim
+            st["sent"], st["last_sent"] = tuple(rgb), now
+            tv.set(h * 255, s_ * 255, b, delta=(0, 0, 0), speed=255)
+            if TRACE_ON:
+                with open(Path.home() / ".cache" / "angelo" / "trace_tv.log", "a") as fh:
+                    fh.write("%.3f shows_at=%.3f %d,%d,%d %s %s\n" % (now, now + lat, *(round(c) for c in rgb), mode, why))
+
+        # bass, as the strip measures it (for the glow between the kicks)
+        lv = getattr(beats, "levels", {}) or {}
+        sub = lv.get("sub_808", 0.0) if lv.get("active") else 0.0
+        st["sub_peak"] = max(sub, st.get("sub_peak", 0.0) * 0.9995)
+        bass_now = min(1.0, sub / max(0.35, st["sub_peak"] * 0.85))
+        st["bass"] += (bass_now - st["bass"]) * 0.25
+        st["kick_bass"] = max(bass_now, st["kick_bass"] * 0.985)
+        bass = st["bass"] * 0.6
+
+        # stage change: crossfade like the strip (1.5 s, out of the drop 2.5 s)
+        stage = self.room_stage()
+        if stage != st.get("stage"):
+            if st.get("stage") is not None and st["sent"] is not None:
+                st["xf"] = (now, st["sent"], 2.5 if st["stage"] == "drop" else 1.5)
+            st["stage"] = stage
+
+        def look(t, k):
+            rgb = self.room_zone(ctx, t, bass, k)
+            xf = st.get("xf")
+            if xf is not None:
+                p_ = (now - xf[0]) / xf[2]
+                if p_ >= 1.0:
+                    st["xf"] = None
+                else:
+                    e = p_ * p_ * (3 - 2 * p_)
+                    rgb = tuple(a + (b_ - a) * e for a, b_ in zip(xf[1], rgb))
+            return rgb
+
+        # kicks: on the predicted beat grid (else the live detector), the same moments the strip uses
+        fire, on_grid = False, False
+        target = beats.next_on_grid(now, 1) if mode in ("pulse", "kicks", "flash") else None
+        if target is not None:
+            when, step = target
+            if now >= when - lat and abs(when - st["fired_for"]) > step * 0.5:
+                fire, st["fired_for"], fire_at, on_grid = True, when, when, True
+        elif mode in ("pulse", "kicks", "flash") and beats.kick_candidate:
+            fire, fire_at = True, now + lat
+        if fire and st["kick_bass"] < 0.3 and mode != "flash":
+            fire = False                                     # a 'kick' without bass: stay calm
+        heavy_fn = getattr(self, "strobe_heavy", None)
+        # strobe only at the real top (the white-out), only on the kicks: a white flash, then
+        # straight back to the gradient
+        strobe = mode == "flash" and self.white > 0.5 and heavy_fn is not None and heavy_fn(ctx) \
+            and getattr(ctx, "tv_strobe", True)
+        grid = beats.beat_grid(now) if hasattr(beats, "beat_grid") else None
+        beat_len = grid[1] if grid else beat_seconds
+
+        if fire:
+            st["kicks"] = [x for x in st["kicks"] if x > now - 3.0] + [fire_at]
+            if strobe:
+                # the heaviest parts: white strobe on the kick (+ the off-beat), strip together
+                self.share_kick(fire_at, 0.0, 0.0, 1.0, mode, strobe=True, grid=on_grid)
+                send((255, 255, 255), "strobe")
+            else:
+                rgb = look(fire_at, 1.0)
+                h, s_, _v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+                self.share_kick(fire_at, h, s_, 1.0, mode, grid=on_grid)
+                send(rgb, "kick")
+            return
+        if st["strobe"] and now >= st["strobe"][0] - lat:
+            at = st["strobe"].pop(0)
+            if strobe:
+                self.share_kick(at, 0.0, 0.0, 0.8, mode, strobe=True, grid=True)
+                send((230, 230, 230), "offbeat")
+                return
+        if target is not None and target[0] - lat - now < 0.22:
+            return                                           # keep the TV free for the next kick
+        if st["strobe"] and st["strobe"][0] - lat - now < 0.22:
+            return
+        t = now + lat
+        k = self.room_kick_env(t, st["kicks"])
+        rgb = look(t, k)
+        gap = 0.19 if k > 0.03 or st.get("xf") else 0.25
+        if now - st["last_sent"] < gap:
+            return
+        last = st["sent"]
+        if last is not None and max(abs(a - b_) for a, b_ in zip(rgb, last)) < max(3.0, 0.06 * max(last)):
+            return                                           # no visible change
+        send(rgb, "flow")
 
     def update_melody(self, ctx, now):
         """Melody (mids/highs) for the calm look: `mel` 0..1 = how much the melody plays right now
@@ -1745,8 +1867,8 @@ class DynamicPreset(Preset):
             self.room_want = (wanted, now)
         up_hit = wanted in ("flash", "rise") and self.ROOM_RANK[wanted] > self.ROOM_RANK.get(cur, 0)
         up_hit = up_hit or cur == "rise"      # a build-up that ended: its strobe stops right away
-        held = now - self.room_since >= (4.0 if cur == "flash" else 2.5)
-        steady = now - self.room_want[1] >= 1.0
+        held = now - self.room_since >= (5.0 if cur == "flash" else 4.0)   # no flickering between looks
+        steady = now - self.room_want[1] >= 1.5
         if up_hit or (held and steady):
             self.room_mode, self.room_since = wanted, now
         return self.room_mode
