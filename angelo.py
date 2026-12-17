@@ -229,6 +229,7 @@ MORE
   angelo colors | presets | devices | status | tv | logs [name]
   angelo ambi on|off | govee on|off     one room light on/off, the rest keeps running
   angelo fix                             keyboard/mouse dark after replugging? (automatic while running)
+  angelo tv screen off|on                TV screen off, Ambilight keeps running (kept on while it sleeps)
   angelo device scan                     list sound cards + paired Bluetooth devices
   angelo device add <name> <MAC|card>    add an audio output
   angelo device remove <name>
@@ -1040,7 +1041,14 @@ def command_logs(words):
     return 0
 
 
-def command_tv():
+def command_tv(words=()):
+    """angelo tv = status; angelo tv screen off = screen off, Ambilight on (and kept on)."""
+    words = [w.lower() for w in words]
+    if words[:1] == ["screen"] or words[:1] == ["scherm"]:
+        want = {"off": "off", "uit": "off", "on": "on", "aan": "on"}.get(words[1] if len(words) > 1 else "")
+        if not want:
+            raise UsageError("Screen on or off?", "angelo tv screen off  (Ambilight stays on)  /  angelo tv screen on")
+        return subprocess.run([sys.executable, str(REPO_DIR / "philips_tv.py"), "screen", want]).returncode
     return subprocess.run([sys.executable, str(REPO_DIR / "philips_tv.py"), "status"]).returncode
 
 
@@ -1425,7 +1433,7 @@ def main(argv):
     if first in ("logs", "log"):
         return command_logs(words[1:])
     if first == "tv":
-        return command_tv()
+        return command_tv(words[1:])
     if first in ("ambi", "ambilight"):
         return command_room_light("ambi", words[1:], devices, settings)
     if first == "govee":

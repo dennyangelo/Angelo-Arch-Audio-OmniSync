@@ -186,8 +186,50 @@ class AmbilightColor:
             self.ready = True
             self._wake.set()
             self.log.info("Ambilight follows the music in your colors (TV's own style saved: %s)", state.get("style"))
+            threading.Thread(target=self._keep_alive, daemon=True).start()
         threading.Thread(target=prepare, daemon=True).start()
         return self
+
+    KEEP_ALIVE_SECONDS = 5.0
+
+    def _keep_alive(self):
+        """The TV goes to sleep (sleep timer, auto-off, remote) -> its Ambilight goes off too.
+        While the lights run: switch Ambilight back on, screen as wanted (tv_state 'screen':
+        'off' = Lounge Light, set by 'angelo tv screen off' or when the TV was off at start)."""
+        unreachable_since = None
+        last_wol = 0.0
+        while True:
+            time.sleep(self.KEEP_ALIVE_SECONDS)
+            state = load_tv_state() or {}
+            screen_off = state.get("screen") == "off" or state.get("was_on") is False
+            power = self.tv.power_state() if self.tv.find_ip(timeout=0.8) else None
+            if power is None:
+                unreachable_since = unreachable_since or time.monotonic()
+                if time.monotonic() - unreachable_since >= 8 and time.monotonic() - last_wol >= 15:
+                    last_wol = time.monotonic()
+                    self.log.info("TV went to sleep (not answering): waking it for the Ambilight")
+                    self.tv.send_wake_on_lan()
+                continue
+            if unreachable_since is not None:
+                unreachable_since = None
+                self.log.info("TV is back (power=%s)", power)
+                if power == "On" and state.get("screen") != "on":
+                    # it fell asleep by itself = nobody watching: Ambilight only, screen off
+                    # ('angelo tv screen on' keeps the screen on instead)
+                    self.tv.set_screen_standby()
+                    time.sleep(1.5)
+            if screen_off and power == "On" and state.get("screen") == "off":
+                self.tv.set_screen_standby()           # 'angelo tv screen off' while it was on
+                time.sleep(1.5)
+            amb = self.tv.get("ambilight/power", timeout=1.0).get("power")
+            if amb and amb != "On":
+                self.log.info("Ambilight was off (power=%s): switching it back on", power)
+                self.tv.set_ambilight_power(True)
+                time.sleep(0.3)
+                current = self.tv.get("ambilight/currentconfiguration", timeout=1.0)
+                if current.get("algorithm") != "MANUAL_HUE":
+                    self.sent = None                    # the TV forgot our color: send it again
+                    self._wake.set()
 
     def set(self, hue, saturation, brightness, delta=(0, 0, 0), speed=255):
         key = (int(hue) % 256, int(saturation), int(brightness), tuple(int(d) for d in delta), int(speed))
@@ -270,7 +312,7 @@ def prepare_tv_for_ambilight(tv, screen_off_if_tv_was_off, log):
         # First run, or the TV was on before: look at what it is doing right now
         # (if you switched it off with the remote since, it now counts as off).
         was_on = power == "On"
-    keep = {"style": previous["style"]} if previous and previous.get("style") else {}
+    keep = {k: previous[k] for k in ("style", "screen") if previous and previous.get(k)}
     save_tv_state({"was_on": was_on, "time": time.time(), **keep})
     log.info("TV check: reachable=%s power=%s -> was_on_before_angelo=%s", reachable, power, was_on)
 
@@ -344,6 +386,22 @@ def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "status"
     if command == "restore":
         restore_tv(tv, log)
+    elif command == "screen" and len(sys.argv) > 2 and sys.argv[2] in ("on", "off"):
+        want = sys.argv[2]
+        state = load_tv_state() or {}
+        state["screen"] = want
+        save_tv_state(state)
+        if not tv.find_ip():
+            tv.send_wake_on_lan()
+            tv.wait_until_reachable(25)
+        if want == "off":
+            tv.set_screen_standby()
+            time.sleep(1.5)
+            tv.set_ambilight_power(True)
+            print("Screen off, Ambilight stays on (kept that way while the lights run).")
+        else:
+            tv.set_screen_on()
+            print("Screen on.")
     elif command == "status":
         ip = tv.find_ip()
         if not ip:
@@ -352,7 +410,7 @@ def main():
         print(f"TV at {ip}: power={tv.power_state()} ambilight_power={tv.get('ambilight/power').get('power')} "
               f"mode={tv.get('ambilight/mode').get('current')} remembered={load_tv_state()}")
     else:
-        print("Usage: philips_tv.py [status|restore]")
+        print("Usage: philips_tv.py [status|restore|screen on|screen off]")
         return 2
     return 0
 

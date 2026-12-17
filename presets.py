@@ -167,6 +167,37 @@ class Preset:
     TV_RAINBOW = ((255, 0, 0), (255, 120, 0), (255, 200, 0), (0, 255, 0), (0, 199, 140), (0, 0, 255),
                   (128, 0, 128), (255, 0, 178))
 
+    def room_roll_color(self, ctx, now):
+        """Color of the rolling trippy rainbow at the Govee's center zone right now (same formula
+        as govee_ledfx.StageFx: rainbow with your color between, 2 steps per beat)."""
+        cycle = []
+        for c in self.TV_RAINBOW:
+            cycle += [c, tuple(ctx.palette[1])]
+        beat = 60.0 / max(60.0, min(200.0, getattr(self, "tempo_now", 1.0) * 128))
+        pos = (now / beat * 2.0 * min(3.0, max(0.25, getattr(ctx, "speed", 1.0))) + 2 * 1.3) % len(cycle)
+        a, b = cycle[int(pos) % len(cycle)], cycle[(int(pos) + 1) % len(cycle)]
+        t = pos % 1.0
+        t = t * t * (3 - 2 * t)
+        return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+    SYNC_ADDR = ("127.0.0.1", 4049)    # Govee bridge listens here (govee_ledfx.py)
+
+    def share_kick(self, show_at, hue01, sat01, level01, mode, strobe=False):
+        """Tell the Govee bridge about a TV flash: WHEN it shows (wall clock) and in what color, so
+        the strip pulses at the same moment in the same color. One small UDP datagram, no wait."""
+        sock = self.__dict__.get("_sync_sock")
+        if sock is None:
+            import socket
+            sock = self._sync_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setblocking(False)
+        r, g, b = colorsys.hsv_to_rgb(hue01 % 1.0, max(0.0, min(1.0, sat01)), 1.0)
+        msg = {"ev": "kick", "t": round(show_at, 4), "rgb": [round(r * 255), round(g * 255), round(b * 255)],
+               "level": round(max(0.0, min(1.0, level01)), 2), "mode": mode, "strobe": strobe}
+        try:
+            sock.sendto(json.dumps(msg).encode(), self.SYNC_ADDR)
+        except OSError:
+            pass
+
     def tv_frame(self, ctx, mode, now, beat_seconds=0.47):
         """mode 'idle'  = your color, softly breathing with the music + the TV's own slow drift;
         'kicks' = a bright, whiter flash of your color on every kick;
@@ -273,7 +304,7 @@ class Preset:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
             send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(30, 40, 0), speed=255)
-            self.share_kick(fire_at, f_hue, f_sat * (1.0 - 0.5 * white), 1.0, mode)
+            self.share_kick(fire_at, f_hue, f_sat * (1.0 - 0.5 * white), 1.0, mode, strobe=True)
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
             # color (light) -> on/off strobing on AND between the kicks
@@ -288,7 +319,7 @@ class Preset:
                 _t, (h_, s_, b_) = st["strobe"].pop(0)
                 send(h_, s_, b_)
                 if b_ > 150:                                 # the off-beat white flash: Govee too
-                    self.share_kick(now + tv.LATENCY, (h_ % 256) / 255, s_ / 255, 0.8, mode)
+                    self.share_kick(now + tv.LATENCY, (h_ % 256) / 255, s_ / 255, 0.8, mode, strobe=True)
             return
 
         if fire:
@@ -331,6 +362,12 @@ class Preset:
         elif mode == "flash" and white > 0.2:
             c_hue, c_sat = hue, sat * (1.0 - 0.9 * white)    # absolute max: falls back to white
             level = max(level, 120 + 100 * white)
+        elif mode == "flash":
+            # the same trippy rainbow that rolls over the Govee strip (its center zone), on the
+            # tempo: between the kicks the TV glides through the colors too
+            r_, g_, b_ = self.room_roll_color(ctx, now)
+            f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
+            c_hue, c_sat = f_hue * 255, f_sat * 255
         else:
             c_hue, c_sat = hue + sway * 0.6, sat             # your color glow, breathing with the bass
         h_, s_, b_ = eased(c_hue, c_sat, round(level / 10) * 10 * dim)
@@ -1030,24 +1067,6 @@ class DynamicPreset(Preset):
 
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
-
-    SYNC_ADDR = ("127.0.0.1", 4049)    # Govee bridge listens here (govee_ledfx.py)
-
-    def share_kick(self, show_at, hue01, sat01, level01, mode):
-        """Tell the Govee bridge about a TV flash: WHEN it shows (wall clock) and in what color, so
-        the strip pulses at the same moment in the same color. One small UDP datagram, no wait."""
-        sock = self.__dict__.get("_sync_sock")
-        if sock is None:
-            import socket
-            sock = self._sync_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setblocking(False)
-        r, g, b = colorsys.hsv_to_rgb(hue01 % 1.0, max(0.0, min(1.0, sat01)), 1.0)
-        msg = {"ev": "kick", "t": round(show_at, 4), "rgb": [round(r * 255), round(g * 255), round(b * 255)],
-               "level": round(max(0.0, min(1.0, level01)), 2), "mode": mode}
-        try:
-            sock.sendto(json.dumps(msg).encode(), self.SYNC_ADDR)
-        except OSError:
-            pass
 
     def share_state(self, now):
         """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out

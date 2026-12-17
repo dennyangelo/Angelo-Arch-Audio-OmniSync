@@ -173,6 +173,7 @@ class StageFx:
         self.synced_at = 0.0         # last kick event from the director
         self.flash_rgb = None
         self.flash_level = 1.0
+        self.strobe_at = -10.0
 
     def poll_sync(self, now):
         while True:
@@ -186,7 +187,7 @@ class StageFx:
                 continue
             if msg.get("ev") == "kick":
                 self.pending.append((float(msg["t"]), tuple(msg.get("rgb", (255, 255, 255))),
-                                     float(msg.get("level", 1.0))))
+                                     float(msg.get("level", 1.0)), bool(msg.get("strobe"))))
                 self.synced_at = now
         fired = False
         for ev in list(self.pending):
@@ -195,6 +196,8 @@ class StageFx:
                 if now - ev[0] < 0.25:              # not stale
                     self.kick_env, self.kicks = 1.0, self.kicks + 1
                     self.flash_rgb, self.flash_level = ev[1], ev[2]
+                    if ev[3]:
+                        self.strobe_at = now            # heaviest part: hard strobe with the TV
                     fired = True
         return fired
 
@@ -273,6 +276,11 @@ class StageFx:
             w = min(1.0, self.white / 0.85)
             level = 0.3 + 0.55 * k * self.flash_level + 0.15 * bass
             zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
+        if now - self.strobe_at < 0.09 and self.flash_rgb is not None:
+            return [(*self.flash_rgb, 1.0)] * 15       # STROBE: the TV's flash, full, no smoothing
+        if now - self.strobe_at < 1.0:
+            dimmed = [scale(z, 0.08) for z in zones]    # ...and dark in between (with a hint of color)
+            return [(*dimmed[i // 3], 1.0) for i in range(15)]
         if self.flash_rgb is not None and st != "calm":
             # on each flash the strip takes on the TV's flash color (same moment, same color),
             # easing back to its own flowing colors as the flash fades
