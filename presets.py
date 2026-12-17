@@ -694,6 +694,33 @@ class DynamicPreset(Preset):
     # Trippy Visualizer rainbow: the peaks blink through these instead of plain white.
     RAINBOW = ["#ff0000", "#ff7800", "#ffc800", "#00ff00", "#00c78c", "#0000ff", "#800080", "#ff00b2"]
 
+    # --- shading helpers: fades in darkness (opacity) and hue blends toward YOUR color ---------
+    @staticmethod
+    def mix_hex(a, b, t):
+        """Blend two #rrggbb colors (t=0 -> a, 1 -> b)."""
+        ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+        cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
+
+    @staticmethod
+    def shade_hex(h, level):
+        """Same hue, darker (level 1 = as is, 0 = black): an opacity step in the gradient."""
+        return DynamicPreset.mix_hex("#000000", h, level)
+
+    @staticmethod
+    def hue_hex(h, degrees):
+        """Your color with the hue turned a bit: the neighbor shades of the verloop."""
+        r, g, b = (int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        hh, ll, ss = colorsys.rgb_to_hls(r, g, b)
+        r, g, b = colorsys.hls_to_rgb((hh + degrees / 360.0) % 1.0, ll, ss)
+        return "#" + "".join(f"{round(c * 255):02x}" for c in (r, g, b))
+
+    @staticmethod
+    def stops_to_gradient(stops, start=0.0):
+        step = (100 - start) / (len(stops) - 1)
+        return "linear-gradient(90deg, " + ", ".join(
+            f"{c} {round(start + i * step, 1)}%" for i, c in enumerate(stops)) + ")"
+
     def color_rainbow(self, ctx, start):
         """The rainbow with YOUR color between every rainbow color, from start% to 100%:
         with gradient_roll at max it cycles every frame -> fast RGB blinking, your color every other blink."""
@@ -719,19 +746,35 @@ class DynamicPreset(Preset):
 
     def gradient(self, ctx):
         """Your color in the quiet part; the peaks: R+G+B blending to white, white and your color."""
-        return f"linear-gradient(90deg, {ctx.hex_dark} 0%, {ctx.hex_mid} 15%, {self.white_mix(ctx, 30, 3)})"
+        mid, light = ctx.hex_mid, ctx.hex_light
+        warm, cool = self.hue_hex(mid, -13), self.hue_hex(mid, 13)
+        stops = [self.shade_hex(mid, 0.08), self.shade_hex(mid, 0.35), warm, mid]
+        for i in range(3):
+            peak = self.WHITE_MIX if self.movement_variant % 2 == 0 else self.WHITE_MIX[::-1]
+            stops += [self.mix_hex(mid, peak[0], 0.5), *peak, light, mid,
+                      cool if i % 2 else warm, self.shade_hex(mid, 0.4), self.shade_hex(mid, 0.12),
+                      self.shade_hex(mid, 0.45), mid]
+        return self.stops_to_gradient(stops)
 
     def synth_gradient(self, ctx):
-        return f"linear-gradient(90deg, {ctx.hex_mid} 0%, {self.white_mix(ctx, 10, 2)})"
+        mid = ctx.hex_mid
+        stops = [self.shade_hex(mid, 0.3), mid]
+        for c in self.WHITE_MIX:
+            stops += [self.mix_hex(mid, c, 0.5), c, self.mix_hex(c, mid, 0.5), mid, self.shade_hex(mid, 0.35)]
+        stops += [self.hue_hex(mid, 14), mid]
+        return self.stops_to_gradient(stops)
 
     def calm_gradient(self, ctx):
-        dark, mid = ctx.hex_dark, ctx.hex_mid
-        return f"linear-gradient(90deg, {dark} 0%, {mid} 40%, {mid} 70%, {dark} 100%)"
+        mid = ctx.hex_mid
+        return self.stops_to_gradient([self.shade_hex(mid, 0.15), self.hue_hex(mid, -12), mid,
+                                       ctx.hex_light, mid, self.hue_hex(mid, 12), self.shade_hex(mid, 0.15)])
 
     def color_gradient(self, ctx):
         """Only YOUR color: dark -> color -> light -> a touch of white at the very top."""
-        light = rgb_to_hex(ctx.palette[2])
-        return (f"linear-gradient(90deg, {ctx.hex_dark} 0%, {ctx.hex_mid} 40%, {light} 80%, #ffffff 100%)")
+        mid, light = ctx.hex_mid, ctx.hex_light
+        return self.stops_to_gradient([self.shade_hex(mid, 0.05), self.shade_hex(mid, 0.3),
+                                       self.hue_hex(mid, -12), mid, self.mix_hex(mid, light, 0.5), light,
+                                       self.hue_hex(light, 10), "#ffffff"])
 
     def calm_effect(self, ctx, vid, role, common):
         """Calm music: never dark. Your color softly on as a base, and the MELODY (mids) gently
@@ -815,12 +858,12 @@ class DynamicPreset(Preset):
         colors: every lit key blinks, and the whole keyboard flashes white-ish on the rolls."""
         rainbow = self.RAINBOW if self.movement_variant % 2 == 0 else self.RAINBOW[::-1]
         stops = []
+        mid = ctx.hex_mid
         for i, c in enumerate(rainbow):
-            stops += [ctx.hex_mid, c]
+            stops += [mid, self.mix_hex(mid, c, 0.5), c, self.shade_hex(c, 0.35)]
             if i % 3 == 2:
                 stops += self.WHITE_MIX
-        step = 100 / (len(stops) - 1)
-        return "linear-gradient(90deg, " + ", ".join(f"{c} {round(i * step, 1)}%" for i, c in enumerate(stops)) + ")"
+        return self.stops_to_gradient(stops)
 
     # Kick animation per movement (mirror, flip): always mirrored, so a loud kick only needs half
     # the bar to light the WHOLE keyboard: burst from the center out / slam in from the edges.
