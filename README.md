@@ -119,7 +119,7 @@ Both presets drive the keyboard, mouse and TV. The Govee strip always runs its o
 
 **`dynamic` on the room lights.** The stages also run on the TV and the Govee strip, within what each can take:
 
-| Stage | TV Ambilight (one color, ≤ ~8 changes/s) | Govee strip (15 segments in 5 zones, smoothed like the keyboard) |
+| Stage | TV Ambilight (one color, ≤ ~5 changes/s — faster crashed its API server) | Govee strip (15 segments in 5 zones, smoothed like the keyboard) |
 |---|---|---|
 | calm | your color, softly breathing and swaying a little back and forth around it | your color, slowly breathing with one gentle wave drifting by; the brightness follows the real loudness (silence = a dim glow, never white) |
 | pulse | your color blooms on every kick | the kick blooms from the center out over a dim, slowly moving base |
