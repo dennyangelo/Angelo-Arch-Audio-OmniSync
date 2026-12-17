@@ -2,7 +2,7 @@
 
 Full Linux audio-reactive lighting & audio-routing setup. Syncs desk peripherals, room LED strip, motherboard, and TV directly to whatever audio is playing through PipeWire + LedFx, controlled with one Fish command (`angelo`).
 
-Built on CachyOS (Arch Linux, KDE Plasma 6 / Wayland, `fish`).
+Built on Arch Linux `fish`.
 
 ## Hardware
 
