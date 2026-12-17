@@ -7,6 +7,7 @@ python (angelo.py, fx_director.py, philips_ambilight_ddp.py) and by the
 
 import configparser
 import json
+import math
 import logging
 import logging.handlers
 import os
@@ -234,3 +235,33 @@ def load_stock_effects():
     """config/ledfx_stock.json: the base effect per LedFx virtual."""
     with open(LEDFX_STOCK_EFFECTS_FILE, "r", encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def calm_zone(dark, mid, light, warm, cool, z, t, loud, bass, mel, mph):
+    """The calm look of the room lights, ONE formula for the Govee strip (zones 0..4) and the TV
+    (zone -1 or 5, it continues the strip): low opacity, but always moving. A dim layer of your
+    color drifts over the strip (slow wave + neighbor tints), and small glows in lighter tints of
+    your color wander up and down strip + TV on the melody (`mph`), brighter while notes play
+    (`mel` 0..1, measured against the melody's own average: works at any volume). The loudness
+    only sets how far it opens up, never makes it vanish. -> (r, g, b) floats 0..255."""
+    def lerp(a, b, k):
+        k = max(0.0, min(1.0, k))
+        return tuple(x + (y - x) * k for x, y in zip(a, b))
+
+    vol = min(1.0, max(0.0, loud) * 1.6) ** 0.5
+    wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 10.0 - z * 0.7)          # dim layer drifting ->
+    drift = math.sin(t * 2 * math.pi / 22.0 + z * 0.45)                     # slow hue drift
+    base_c = lerp(dark, lerp(mid, warm if drift < 0 else cool, abs(drift) * 0.5), 0.6 + 0.4 * wave)
+    base_l = 0.025 + (0.04 + 0.07 * wave) * (0.5 + 0.5 * vol)
+    # two melody glows over positions -1..5 (strip + TV), easing back and forth, never jumping
+    p1 = 2.0 - 3.0 * math.cos(math.pi * mph / 6.0)
+    p2 = 2.0 - 3.0 * math.cos(math.pi * (mph * 0.6 + 5.0) / 6.0)
+    g1 = math.exp(-((z - p1) ** 2) / 0.9)
+    g2 = math.exp(-((z - p2) ** 2) / 1.2) * 0.6
+    glow = min(1.0, g1 + g2) * (0.3 + 0.7 * mel)
+    glow_c = lerp(light, warm if g1 >= g2 else cool, 0.35)                   # little lighter tints
+    glow_l = (0.09 + 0.15 * vol) * glow
+    level = base_l + glow_l + 0.04 * bass
+    c = lerp(base_c, glow_c, glow_l / max(1e-6, base_l + glow_l))
+    f = max(0.0, min(1.0, level))
+    return tuple(x * f for x in c)

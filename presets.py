@@ -20,7 +20,7 @@ import math
 import time
 from pathlib import Path
 
-from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
+from angelo_common import LedFxError, calm_zone, ledfx_request, rgb_to_hex, set_virtual_effect
 import colorsys
 import heapq
 import threading
@@ -1286,13 +1286,9 @@ class DynamicPreset(Preset):
         warm, cool = hue_turn(mid, -28), hue_turn(mid, 28)      # e.g. yellow -> amber/orange, lime
         white = (255, 255, 255)
         if stage == "calm":
-            breath = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 12.0)
-            wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 16.0 - z * 0.6)
-            tone = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 20.0 + z * 0.5)
-            drift = math.sin(t * 2 * math.pi / 26.0 + z * 0.4)                 # slow hue drift
-            base = lerp(mid, warm if drift < 0 else cool, abs(drift) * 0.45)
-            return scale(lerp(dark, base, 0.65 + 0.35 * tone),
-                         0.03 + (0.1 + 0.07 * wave + 0.05 * breath + 0.06 * bass) * min(1.0, loud * 1.3))
+            mel = getattr(self, "mel", 0.0)
+            mph = getattr(self, "mel_phase", 0.0) + getattr(self, "mel_speed", 0.25) * (t - getattr(self, "mel_phase_t", t))
+            return calm_zone(dark, mid, light, warm, cool, z, t, loud, bass, mel, mph)
         if stage == "pulse":
             d = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 6.0 - z * 0.9)
             return scale(lerp(mid, warm if d < 0.5 else cool, abs(d - 0.5) * 1.2), 0.07 + 0.12 * d + 0.08 * bass)
@@ -1306,7 +1302,7 @@ class DynamicPreset(Preset):
             return scale(c, 0.06 + 0.08 * bass + 0.3 * swell)
         if stage == "synth":
             lvl = 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2 + 0.2 * bass
-            return scale(roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), white, mid], 0.5, 0.6), lvl)
+            return scale(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.6), lvl)
         cycle = []
         for c in self.TV_RAINBOW:
             cycle += [c, mid]
@@ -1325,14 +1321,48 @@ class DynamicPreset(Preset):
         groove (no hard switch from yellow to colored), 1 in the drop, eased (~1.5 s)."""
         mode = getattr(self, "room_mode", None)
         loud = getattr(self, "loud_now", 0.0)
-        target = 1.0 if mode == "flash" else (max(0.0, min(1.0, (loud - 0.7) / 0.25)) * 0.7 if mode == "kicks" else 0.0)
+        # only after the kicks have run a while (a few loud kicks aren't a colored part yet)
+        if mode != "kicks":
+            self._kicks_since = None
+        elif getattr(self, "_kicks_since", None) is None:
+            self._kicks_since = now
+        ran = now - self._kicks_since if getattr(self, "_kicks_since", None) is not None else 0.0
+        if mode == "flash":
+            target = 1.0
+        elif mode == "kicks" and ran >= 8.0:
+            target = max(0.0, min(1.0, (loud - 0.82) / 0.15)) * 0.6
+        else:
+            target = 0.0
         dt = min(0.1, max(0.0, now - getattr(self, "_colorful_t", now)))
         self._colorful_t = now
         cur = getattr(self, "colorful", 0.0)
-        self.colorful = cur + (target - cur) * min(1.0, dt / 1.5)
+        tau = 1.5 if target >= 1.0 or target < cur else 4.0   # into color slowly, back + into the drop quick
+        self.colorful = cur + (target - cur) * min(1.0, dt / tau)
 
     def room_zone(self, ctx, t, bass=0.0):
         return self._room_zone(ctx, t, bass)
+
+    def update_melody(self, ctx, now):
+        """Melody (mids/highs) for the calm look: `mel` 0..1 = how much the melody plays right now
+        (against its own recent average, so it works at ANY volume), and a phase that walks the
+        melody glow around strip + TV, faster while notes play. Sent to the Govee with the state."""
+        beats = getattr(ctx, "beats", None)
+        lv = getattr(beats, "levels", {}) if beats is not None else {}
+        mh = float(lv.get("mid_high", 0.0)) if lv.get("active", False) else 0.0
+        dt = min(0.1, max(0.0, now - getattr(self, "_mel_t", now)))
+        self._mel_t = now
+        avg = getattr(self, "_mel_avg", mh)
+        avg += (mh - avg) * min(1.0, dt / 4.0)                 # ~4 s average of the melody band
+        self._mel_avg = avg
+        env = getattr(self, "_mel_env", 0.0)
+        env += (mh - env) * min(1.0, dt / (0.06 if mh > env else 0.5))   # quick note attack, soft tail
+        self._mel_env = env
+        target = max(0.0, min(1.0, (env - avg * 0.7) / max(1e-4, avg * 0.9))) if avg > 1e-4 else 0.0
+        mel = getattr(self, "mel", 0.0)
+        self.mel = mel + (target - mel) * min(1.0, dt / 0.25)
+        self.mel_speed = 0.25 + 0.9 * self.mel                    # zones per second
+        self.mel_phase = (getattr(self, "mel_phase", 0.0) + self.mel_speed * dt) % 70.0
+        self.mel_phase_t = now
 
     def room_stage(self):
         """The Govee strip renders exactly what the TV shows (same mode, same moment)."""
@@ -1359,6 +1389,9 @@ class DynamicPreset(Preset):
                               "riser": round(getattr(self, "riser", 0.0), 2),
                               "loud": round(getattr(self, "loud_now", 1.0), 2),
                               "colorful": round(getattr(self, "colorful", 0.0), 3),
+                              "mel": round(getattr(self, "mel", 0.0), 3),
+                              "mph": round(getattr(self, "mel_phase", 0.0), 4),
+                              "mps": round(getattr(self, "mel_speed", 0.25), 4),
                               "grid": self.shared_grid(now)})
         if now - getattr(self, "_state_written", 0.0) < 0.2:
             return
@@ -1772,6 +1805,7 @@ class DynamicPreset(Preset):
         self.update_colorful(now)
         self.tv_fade_tau = self.tv_fade_tau_for(shown)
         self.loud_now = self.real_loudness(ctx)
+        self.update_melody(ctx, now)
         self.share_state(now)
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         self.desk_strobe(ctx, kick_onset, now)

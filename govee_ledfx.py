@@ -22,7 +22,7 @@ from pathlib import Path
 
 from bleak import BleakClient
 
-from angelo_common import PALETTES, load_settings, setup_logging
+from angelo_common import PALETTES, calm_zone, load_settings, setup_logging
 from audio_monitor import AudioLevelMonitor
 
 log = setup_logging("govee")
@@ -180,6 +180,8 @@ class StageFx:
         self.loud = 1.0              # real loudness 0 (silence) .. 1 (as loud as the song gets)
         self.colorful = 0.0          # 0 your color (+ tints) .. 1 trippy rainbow (from the director)
         self.grid = None             # [anchor, period] of the beat grid: the off-beat swell
+        self.mel = 0.0               # melody 0..1 + its phase (the calm glows wander on it)
+        self.mel_at = (0.0, 0.0, 0.25)   # (director time, phase, zones/s)
         self.last_fire = -10.0
         self.grid_at = -10.0         # last kick event that sat on the predicted beat grid
         self.desk_strobes = []       # [(t, level)] white strobes together with keyboard + mouse
@@ -218,6 +220,8 @@ class StageFx:
                 self.loud += (max(0.0, min(1.0, float(msg.get("loud", 1.0)))) - self.loud) * 0.3
                 self.colorful = max(0.0, min(1.0, float(msg.get("colorful", 0.0))))
                 self.grid = msg.get("grid")
+                self.mel = max(0.0, min(1.0, float(msg.get("mel", 0.0))))
+                self.mel_at = (float(msg.get("t", now)), float(msg.get("mph", 0.0)), float(msg.get("mps", 0.25)))
                 continue
             if ev == "strobe":
                 self.desk_strobes.append((float(msg.get("t", now)), float(msg.get("level", 1.0))))
@@ -358,20 +362,12 @@ class StageFx:
             # 'angelo tv sync': only the white test flashes, dark in between
             return [(*scale(WHITE, k), 1.0)] * 15
         if st == "calm":
-            # idle: never static. A slow light wave travels over the strip (zones fade from almost
-            # dark up to bright and back = moving opacity), a second one the other way, the color
-            # drifting dark -> your color -> light, and the whole strip breathing with the music.
-            # calm: your color, slowly breathing, one gentle wave drifting by. The opacity follows
-            # the real loudness: silence = a dim glow, never white; no light/white mixing here.
-            loud = self.loud
-            breath = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 12.0)
+            # calm: low opacity, always moving: a dim drifting layer of your color + small lighter
+            # tints wandering over strip + TV on the melody (angelo_common.calm_zone, same as the TV)
+            mph = self.mel_at[1] + self.mel_at[2] * (now - self.mel_at[0])   # same phase as the TV
             for z in range(5):
-                wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 16.0 - z * 0.6)       # slow drift ->
-                tone = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 20.0 + z * 0.5)
-                drift = math.sin(now * 2 * math.pi / 26.0 + z * 0.4)                  # slow hue drift
-                base = lerp_color(mid, warm if drift < 0 else cool, abs(drift) * 0.45)
-                c = lerp_color(dark, base, 0.65 + 0.35 * tone)
-                zones[z] = scale(c, 0.03 + (0.1 + 0.07 * wave + 0.05 * breath + 0.06 * bass) * min(1.0, loud * 1.3))
+                c = calm_zone(dark, mid, light, warm, cool, z, now, self.loud, bass, self.mel, mph)
+                zones[z] = scale(c, 1.0)
         elif st == "pulse":
             # every kick blooms softly from the center out (lag = the outer zones follow)
             drift = [0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.9) for z in range(5)]
@@ -393,7 +389,7 @@ class StageFx:
         elif st == "synth":
             zones = [scale(c, 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2
                            + 0.2 * bass + 0.3 * k)
-                     for z, c in enumerate(roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), WHITE, mid], 0.5, 0.6))]
+                     for z, c in enumerate(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.6))]
         else:  # drop: the TRIPPY rainbow (your color between every color) rolling on the tempo,
             # pulsing with the kicks; at the absolute max it melts into white
             cycle = []
