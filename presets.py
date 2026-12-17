@@ -253,8 +253,10 @@ class Preset:
             when, step = target
             if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
                 fire, st["fired_for"] = True, when
+                fire_at = when                               # the TV shows it ON the kick
         elif beats.kick_candidate:
             fire = True
+            fire_at = now + tv.LATENCY                       # the TV shows it after its delay
         if fire and st["kick_bass"] < 0.3 and mode != "flash":
             fire = False                                     # a 'kick' without bass: stay calm
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
@@ -271,6 +273,7 @@ class Preset:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
             send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(30, 40, 0), speed=255)
+            self.share_kick(fire_at, f_hue, f_sat * (1.0 - 0.5 * white), 1.0, mode)
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
             # color (light) -> on/off strobing on AND between the kicks
@@ -284,6 +287,8 @@ class Preset:
             if st.get("strobe") and now >= st["strobe"][0][0]:
                 _t, (h_, s_, b_) = st["strobe"].pop(0)
                 send(h_, s_, b_)
+                if b_ > 150:                                 # the off-beat white flash: Govee too
+                    self.share_kick(now + tv.LATENCY, (h_ % 256) / 255, s_ / 255, 0.8, mode)
             return
 
         if fire:
@@ -305,6 +310,7 @@ class Preset:
             st["last_bri"] = st["kick_level"]
             st["ease"] = None                                # a kick cuts through any glide
             send(c_hue, c_sat, st["kick_level"] * dim, delta=(20 if mode == "flash" else 6, 50, 20), speed=255)
+            self.share_kick(fire_at, (c_hue % 256) / 255, c_sat / 255, st["kick_level"] / 255, mode)
             return
 
         # between kicks: decay from the flash towards the bass glow (exponential, ~0.15 s)
@@ -1024,6 +1030,24 @@ class DynamicPreset(Preset):
 
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
+
+    SYNC_ADDR = ("127.0.0.1", 4049)    # Govee bridge listens here (govee_ledfx.py)
+
+    def share_kick(self, show_at, hue01, sat01, level01, mode):
+        """Tell the Govee bridge about a TV flash: WHEN it shows (wall clock) and in what color, so
+        the strip pulses at the same moment in the same color. One small UDP datagram, no wait."""
+        sock = self.__dict__.get("_sync_sock")
+        if sock is None:
+            import socket
+            sock = self._sync_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setblocking(False)
+        r, g, b = colorsys.hsv_to_rgb(hue01 % 1.0, max(0.0, min(1.0, sat01)), 1.0)
+        msg = {"ev": "kick", "t": round(show_at, 4), "rgb": [round(r * 255), round(g * 255), round(b * 255)],
+               "level": round(max(0.0, min(1.0, level01)), 2), "mode": mode}
+        try:
+            sock.sendto(json.dumps(msg).encode(), self.SYNC_ADDR)
+        except OSError:
+            pass
 
     def share_state(self, now):
         """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out

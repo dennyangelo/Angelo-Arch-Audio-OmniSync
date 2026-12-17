@@ -142,6 +142,8 @@ def map_pixel_to_strip_color(r, g, b, kick_env, sub_glow, climax_level, dim_scal
 # edges), so a full strip change still goes out in one frame.
 # ---------------------------------------------------------------------------
 FX_STATE_FILE = Path.home() / ".cache" / "angelo" / "fx_state.json"
+SYNC_PORT = 4049          # kick events from fx_director (the TV's flash moments + colors)
+SYNC_LATENCY = 0.05       # s from BLE write to visible light on the strip
 ZONE_OF = [2, 2, 2, 1, 1, 1, 0, 0, 0, 1, 1, 1, 2, 2, 2]     # 0 = center, 1 = middle, 2 = edges
 WHITE = (255, 255, 255)
 
@@ -159,6 +161,42 @@ class StageFx:
         self.kicks = 0
         self.bass = 0.0
         self.roll = 0.0
+        # Kick events from the director (the TV's flashes): when + color -> strip and TV together
+        self.sync = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sync.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            self.sync.bind(("127.0.0.1", SYNC_PORT))
+        except OSError as exc:
+            log.warning("Sync port %d busy (%s): the strip follows its own kick detection", SYNC_PORT, exc)
+        self.sync.setblocking(False)
+        self.pending = []            # [(show_at, rgb, level)]
+        self.synced_at = 0.0         # last kick event from the director
+        self.flash_rgb = None
+        self.flash_level = 1.0
+
+    def poll_sync(self, now):
+        while True:
+            try:
+                data, _ = self.sync.recvfrom(512)
+            except (BlockingIOError, OSError):
+                break
+            try:
+                msg = json.loads(data)
+            except ValueError:
+                continue
+            if msg.get("ev") == "kick":
+                self.pending.append((float(msg["t"]), tuple(msg.get("rgb", (255, 255, 255))),
+                                     float(msg.get("level", 1.0))))
+                self.synced_at = now
+        fired = False
+        for ev in list(self.pending):
+            if now >= ev[0] - SYNC_LATENCY:         # BLE is quicker than the TV: wait for its moment
+                self.pending.remove(ev)
+                if now - ev[0] < 0.25:              # not stale
+                    self.kick_env, self.kicks = 1.0, self.kicks + 1
+                    self.flash_rgb, self.flash_level = ev[1], ev[2]
+                    fired = True
+        return fired
 
     def poll_state(self, now):
         if now - self.read_at < 0.25:
@@ -182,10 +220,13 @@ class StageFx:
         # flash fades to ~10% within ~0.3 beat (EXTREME) / ~0.55 beat (calmer stages): ease-out
         fade = 0.5 if self.stage == "drop" else 0.7
         self.kick_env *= 0.1 ** (dt / (fade * beat))
+        self.poll_sync(now)
         seq = levels.get("kick_seq", 0)
         if seq != self.kick_seen:
             self.kick_seen = seq
-            self.kick_env, self.kicks = 1.0, self.kicks + 1
+            if now - self.synced_at > 3.0:          # no TV flashes: follow our own kick detector
+                self.kick_env, self.kicks = 1.0, self.kicks + 1
+                self.flash_rgb, self.flash_level = None, 1.0
         self.lag_env += (self.kick_env - self.lag_env) * min(1.0, dt * 9.0)
         sub = levels.get("sub_808", 0.0) if levels.get("active") else 0.0
         target_bass = min(1.0, max(0.0, (sub - ema_sub * 0.6) / max(0.06, ema_sub * 1.2)))
@@ -219,7 +260,7 @@ class StageFx:
             zones = [lerp_color(base, lerp_color(mid, light, 0.4), b) for b in bloom]
         elif st in ("groove", "build"):
             # your color + white flowing over the strip, gently brighter on every kick
-            level = 0.38 + 0.45 * k + 0.17 * bass
+            level = 0.38 + 0.45 * k * self.flash_level + 0.17 * bass
             zones = [scale(c, level) for c in roll([mid, light, WHITE, light, mid, dark], 1.0, 0.8)]
         elif st == "synth":
             zones = [scale(c, 0.45 + 0.25 * bass + 0.2 * k)
@@ -230,9 +271,17 @@ class StageFx:
             for c in RAINBOW:
                 cycle += [c, mid]
             w = min(1.0, self.white / 0.85)
-            level = 0.3 + 0.55 * k + 0.15 * bass
+            level = 0.3 + 0.55 * k * self.flash_level + 0.15 * bass
             zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
+        if self.flash_rgb is not None and st != "calm":
+            # on each flash the strip takes on the TV's flash color (same moment, same color),
+            # easing back to its own flowing colors as the flash fades
+            tint = 0.65 * k
+            zones = [lerp_color(z, scale(self.flash_rgb, max(z) / 255 + 0.5 * k), tint) for z in zones]
         return [(*zones[i // 3], 0.0) for i in range(15)]
+
+
+STAGE_FX = None
 
 
 def scale(c, f):
@@ -321,7 +370,8 @@ async def run_strip_bridge():
                 prev_pixels = [None] * 15
                 smooth_state = [None] * 15
                 frame_counter = 0
-                stage_fx = StageFx()
+                stage_fx = STAGE_FX or StageFx()        # one instance: keeps the sync socket
+                globals()["STAGE_FX"] = stage_fx
 
                 strobe_phase = 0.0
                 last_frame_time = time.time()
