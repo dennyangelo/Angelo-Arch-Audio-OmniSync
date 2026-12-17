@@ -186,7 +186,7 @@ class Preset:
         if mode != st.get("mode"):
             st["mode"] = mode
             if mode == "flash":                             # the drop hits: instant white punch
-                st["flash_until"] = now + 0.15
+                st["fall_at"] = now + 0.15
                 tv.set(0, 0, round(255 * dim))
                 return
 
@@ -200,57 +200,74 @@ class Preset:
                     tv.set(hue, sat, level * dim, delta=(6, 25, round(50 * dim)), speed=25)
             return
 
-        fire = False
-        # one flash per beat (= every kick of a 4-on-the-floor), 2 requests each (flash + fall back):
-        # ~5 requests/s at 150 BPM, within what the TV takes
-        target = beats.next_on_grid(now, 1)
+        # Blink as fast as the TV allows (~8 color changes/s): a flash on every kick, back down
+        # ~0.1 s later, and when the tempo leaves room also a shorter flash on the off-beat
+        # (kick + fall + off-beat = 3 changes per beat -> up to ~155 BPM; below ~110 BPM the
+        # off-beat gets its own fall too).
+        fire, offbeat = False, False
+        grid = beats.beat_grid(now)
+        period = grid[1] if grid else None
+        if period and mode in ("flash", "kicks"):
+            per_beat = 4 if period >= 0.55 else 3
+            sub = 2 if per_beat / period <= 7.8 else 1
+        else:
+            sub = 1
+        target = beats.next_on_grid(now, sub)
         if target is not None:
             when, step = target
             if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
                 fire, st["fired_for"] = True, when
+                beat_pos = ((when - grid[0]) / period) % 1.0
+                offbeat = sub == 2 and 0.25 < beat_pos < 0.75
         elif beats.kick_candidate:
             fire = True
         if fire:
-            st["flash_until"] = now + tv.LATENCY + self.TV_FLASH_SECONDS
-            st["index"] += 1
-        flashing = now < st["flash_until"]
+            # the flash shows ~LATENCY after sending; the fall must show ~0.1 s after the flash,
+            # so it goes out 0.1 s after the flash request (not after LATENCY again)
+            fall = offbeat and period is not None and period >= 0.55
+            st["fall_at"] = now + self.TV_FLASH_SECONDS if (not offbeat or fall) else None
+            if not offbeat:
+                st["index"] += 1
+        falling = st.get("fall_at") and now >= st["fall_at"]
+        if falling:
+            st["fall_at"] = None
 
         base = (90 + 70 * st["level"]) * dim                 # follows the bass/loudness between kicks
         if mode == "pulse":                                  # soft part with kicks: your color blooms
-            if flashing:
+            if fire:
                 tv.set(hue, sat, 230 * dim)
-            else:
+            elif falling or not st.get("fall_at"):
                 tv.set(hue, sat, base * 0.8, delta=(4, 15, round(30 * dim)), speed=30)
             return
-        if mode == "kicks":                                  # groove: your color + white, kick by kick
-            if flashing:
+        if mode == "kicks":                                  # groove: your color + white
+            if fire and offbeat:
+                tv.set(hue, sat * 0.35, 190 * dim, delta=(8, 90, 30), speed=200)   # soft white-ish
+            elif fire:
                 whiter = 0.55 if st["index"] % 2 else 0.15  # every other kick (almost) white
-                # colorDelta: the TV spreads the color over its LEDs/time -> not one flat color
                 tv.set(hue, sat * whiter, 255 * dim, delta=(8, 90, 30), speed=200)
-            else:
-                tv.set(hue, sat, (50 + 60 * st["level"]) * dim, delta=(6, 60, 40), speed=120)
+            elif falling:
+                tv.set(hue, sat, (40 + 50 * st["level"]) * dim, delta=(6, 60, 40), speed=120)
             return
         # flash (EXTREME), like the Govee strip: every kick a hard flash in the next rainbow color
-        # (your color mixed in on every other kick), then straight back down to a dim glow of your
-        # color, so the room really blinks. At the absolute max the flash falls back to WHITE
-        # instead (trippy -> white).
+        # (your color mixed in on every other kick), the off-beat a white flash, back down to a dim
+        # glow in between. At the absolute max the flashes fall back to WHITE (trippy -> white).
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
-        if fire:
+        if fire and offbeat:
+            tv.set(hue, sat * 0.25 * (1.0 - white), 200 * dim, delta=(20, 60, 30), speed=255)
+        elif fire:
             r_, g_, b_ = self.TV_RAINBOW[st["index"] % len(self.TV_RAINBOW)]
             if st["index"] % 2:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
-            st["fall_at"] = now + tv.LATENCY + self.TV_FLASH_SECONDS
             # a touch of white in every flash, and every 4th flash a white punch
             f_sat = 0.0 if st["index"] % 4 == 3 else f_sat * 0.8
             # wide hue spread on the flash = the closest this TV gets to a rainbow gradient
             tv.set(f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white), 255 * dim, delta=(45, 40, 20), speed=255)
-        elif st.get("fall_at") and now >= st["fall_at"]:
-            st["fall_at"] = None
+        elif falling:
             if white > 0.2:
                 tv.set(hue, sat * (1.0 - 0.9 * white), (120 + 100 * white) * dim)   # into white
             else:
-                tv.set(hue, sat, (40 + 50 * st["level"]) * dim, delta=(10, 40, 30), speed=150)  # dim glow
+                tv.set(hue, sat, (30 + 40 * st["level"]) * dim, delta=(10, 40, 30), speed=150)  # dim glow
 
 
 # ---------------------------------------------------------------------------

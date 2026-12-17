@@ -117,9 +117,9 @@ Both presets drive the keyboard, mouse and TV. The Govee strip always runs its o
 |---|---|---|
 | calm | your color, softly breathing | your color in 3 slow waves, bass adds glow |
 | pulse | your color blooms on every kick | the kick blooms from the center out |
-| groove / build | your color flash on every kick (every other one almost white), back down hard in between | your color + white rolling over the strip, kicks light it |
+| groove / build | your color flash on every kick (every other one almost white) and a soft white-ish one on the off-beat, back down hard in between | your color + white rolling over the strip, kicks light it |
 | synth | the TV's own color drift, wider + faster | R → G → B → white → your color, slowly rolling |
-| EXTREME | a hard flash per beat in the same rainbow as the Govee (your color mixed in every other one), straight back to a dim glow | every kick a rainbow color over the whole strip (center out / edges in), dim bass glow between |
+| EXTREME | a hard ~0.1 s flash on every kick in the same rainbow as the Govee (your color mixed in every other one) plus a white flash on the off-beat, dark glow in between (as fast as the TV takes: ~8 changes/s; above ~155 BPM kicks only) | every kick a rainbow color over the whole strip (center out / edges in), dim bass glow between |
 | white-out | every beat a rainbow flash that falls back to white | every kick starts trippy and eases into white as it fades |
 
 The TV can only show one base color (per-LED colors are ignored by this model); its *colorDelta* spreads that color over the LEDs (a wide hue spread on the EXTREME flashes, your color ↔ white in groove). Its flashes land on a beat grid built from the kick intervals themselves (only when the kicks line up; otherwise it follows the live kicks). Because it's on WiFi, flashes are sent ahead of the kick: `latency_ms` in `[tv]` (default 150, change with `angelo settings tv.latency 200`) plus whatever extra the network is measured to take right now. Every flash carries a touch of white, every 4th is a white punch. The director shares the stage via `~/.cache/angelo/fx_state.json`; the Govee bridge uses the same kick detector as the rest.
