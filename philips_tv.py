@@ -197,23 +197,36 @@ class AmbilightColor:
         While the lights run: switch Ambilight back on, screen as wanted (tv_state 'screen':
         'off' = Lounge Light, set by 'angelo tv screen off' or when the TV was off at start)."""
         unreachable_since = None
-        last_wol = 0.0
+        last_wol = -1e9
+        woke_at = None              # when our wake-up brought the TV back
+        given_up = False            # it went off again right after a wake: someone/something wants it off
         while True:
             time.sleep(self.KEEP_ALIVE_SECONDS)
             state = load_tv_state() or {}
             screen_off = state.get("screen") == "off" or state.get("was_on") is False
             power = self.tv.power_state() if self.tv.find_ip(timeout=0.8) else None
             if power is None:
-                unreachable_since = unreachable_since or time.monotonic()
-                if time.monotonic() - unreachable_since >= 8 and time.monotonic() - last_wol >= 15:
-                    last_wol = time.monotonic()
+                if unreachable_since is None:
+                    unreachable_since = time.monotonic()
+                    if woke_at is not None and unreachable_since - woke_at < 180 and not given_up:
+                        # went off again soon after we woke it: no on/off loop, leave it off
+                        given_up = True
+                        self.log.info("TV went off again right after waking it: leaving it off "
+                                      "(no more wake-ups until it is turned on again)")
+                if given_up:
+                    continue
+                if time.monotonic() - unreachable_since >= 8 and time.monotonic() - last_wol >= 600:
+                    last_wol = time.monotonic()          # at most one wake-up per 10 min
                     self.log.info("TV went to sleep (not answering): waking it for the Ambilight")
                     self.tv.send_wake_on_lan()
                 continue
             if unreachable_since is not None:
+                woke_at = time.monotonic() if not given_up and last_wol > unreachable_since else None
+                if given_up:
+                    given_up = False                    # turned on again by someone: back to normal
                 unreachable_since = None
                 self.log.info("TV is back (power=%s)", power)
-                if power == "On" and state.get("screen") != "on":
+                if woke_at is not None and power == "On" and state.get("screen") != "on":
                     # it fell asleep by itself = nobody watching: Ambilight only, screen off
                     # ('angelo tv screen on' keeps the screen on instead)
                     self.tv.set_screen_standby()
