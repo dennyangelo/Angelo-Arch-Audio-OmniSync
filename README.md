@@ -53,11 +53,14 @@ If LedFx is already running, `angelo` reuses it, so switching color, preset or o
   ```fish
   angelo dynamic koptelefoon yellow detect:200% opacity:70%
   ```
-* **TV Ambilight on, Govee off (`nogovee`)**, and **TV Ambilight off right now** without stopping the rest:
+* **Just type `angelo`:** it asks everything step by step (device, preset, color, lights, glow, speed, detect, opacity), explains each option, shows the direct command for next time and starts it. Direct commands keep working as always.
+* **Which room lights:** `nogovee` (TV on, Govee off), `notv` (Govee on, TV off), `noleds` (both off). While it's running, switch one light without stopping the rest (~0.5 s):
 
   ```fish
-  angelo dynamic koptelefoon yellow nogovee
-  angelo ambi off
+  angelo ambi off      # TV Ambilight off
+  angelo ambi on
+  angelo govee off     # Govee strip off
+  angelo govee on
   ```
 * **Turn everything off:**
 
@@ -72,7 +75,8 @@ angelo                                         # help (also: angelo help)
 angelo <device> [color] [options]              # default preset
 angelo <preset> <device> [color] [options]     # another preset, e.g. dynamic
 angelo off                                     # stop everything, room lights off
-angelo ambi off                                # only the TV Ambilight off, right now
+angelo                                         # questions that explain every option, then start
+angelo ambi on|off   /   angelo govee on|off   # one room light on/off, the rest keeps going
 
 angelo colors | presets | devices              # what you can choose from
 angelo status                                  # what is running + recent errors
@@ -90,6 +94,7 @@ angelo device remove <name>
   * `noleds` / `nolights`: desk peripherals only (Govee & TV off)
   * `--bg` / `bg`: background glow from `settings.conf` (default `#808080` at `0.40`)
   * `nogovee` / `tvonly`: keyboard, mouse + TV Ambilight (Govee off)
+  * `notv` / `noambi`: keyboard, mouse + Govee strip (TV off)
   * `speed:<25-300>%` (or `--speed=0.5`): how fast the FX move
   * `detect:<25-400>%`: how easily the wild FX kick in (`dynamic`)
   * `opacity:<5-100>%`: global brightness of all lights
@@ -102,7 +107,7 @@ angelo device remove <name>
 | Preset | Look |
 | --- | --- |
 | `default` | Smooth `wavelength` in your color with white peaks; gets brighter, faster and more contrasty on drops. Exactly the original `angelo` look. |
-| `dynamic` | Follows the song in stages, driven by the real measured BPM. **Calm** (no kicks for 2.5 s): a slow, flowing effect in your color, a different one each time (`melt` → `lava_lamp` → `energy2`); G logo + mouse breathe slowly in your color. **Groove** (a steady beat: 3 kicks *and* a clear tempo, so a sung intro with a few hits stays calm): the *Trippy Visualizer* blinking: your color in the quiet part, the peaks blink through the rainbow **with your color between every rainbow color**, at max speed. **EXTREME** (techno / hardstyle: measured tempo ≥ 138 BPM with kicks; a kick sequence with loud bass; or a big drop, held 3 s): every kick (kick band < 100 Hz) slams your color + rainbow across the **whole keyboard**, mirrored so a loud kick fills it completely, black in between; burst from the center / slam in from the edges, switching every 16 kicks. **Build-up** (only when the measured tempo climbs in every 3 s slice for ~12 s): the trippy build look on the kick band, bars growing and flashes getting snappier. The **G logo + 4 top LEDs and the mouse** flash together on the kick band. Stage switches crossfade (soft into calm, instant into EXTREME). `detect:` scales all these thresholds. The **Govee strip**'s white kick flashes become fast rainbow flashes. |
+| `dynamic` | Follows the song in stages, driven by the real measured BPM. **Calm** (no kicks for 2.5 s and soft): never dark: your color softly on as a base, the **melody** (mids) gently moves over it from the center, in your color only. **Pulse** (a few kicks inside calm music): every kick blooms from the center in **your color gradient** (dark → color → light → a touch of white), no rainbow. **Groove** (a steady beat: 3 kicks *and* a clear tempo): the *Trippy Visualizer* blinking: your color underneath, the peaks are **R + G + B side by side that blend into white**, real white and your color, rolling at max speed. **Synth** (held synth notes, detected with an FFT: clear notes that hold, unlike drums or vocals): the keyboard plays the **melody** in R+G+B→white and your color. **EXTREME** (techno / hardstyle: tempo ≥ 138 BPM with kicks; a kick sequence with loud bass; or a big drop): every kick slams the rainbow (your color in between, white bursts) across the **whole keyboard**, black in between. **Build-up** (the tempo really climbs for ~12 s): the trippy look on the kick band, bars growing and flashes getting snappier. The **G logo + 4 top LEDs and the mouse** flash together on every kick and **switch sides on every kick** (center out ↔ edges in); in EXTREME the keyboard does that too. **Transitions:** crossfades plus a brightness fade-in per stage (slow glow into calm, instant full power into EXTREME). `detect:` scales all thresholds. The **Govee strip**'s white kick flashes become fast rainbow flashes. |
 
 Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (kick punches) in the same color; a preset can pass it extra flags via `govee_args` (`dynamic` uses `--rainbow-peaks`).
 

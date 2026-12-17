@@ -20,11 +20,41 @@ SAMPLE_RATE = 16000
 ENVELOPE_RATE = SAMPLE_RATE / CHUNK_SAMPLES     # 62.5 onset-envelope values per second
 
 
+FFT_SIZE = 512                       # 32 ms at 16 kHz, 31.25 Hz per bin
+SYNTH_BINS = range(6, 113)            # ~190 Hz - 3.5 kHz
+_HANN = [0.5 - 0.5 * math.cos(2 * math.pi * i / (FFT_SIZE - 1)) for i in range(FFT_SIZE)]
+_BITREV = [int(f"{i:09b}"[::-1], 2) for i in range(FFT_SIZE)]
+_TWIDDLES = {size: [complex(math.cos(-2 * math.pi * k / size), math.sin(-2 * math.pi * k / size))
+                    for k in range(size // 2)] for size in (2 ** p for p in range(1, 10))}
+
+
+def fft_magnitudes(samples):
+    """|FFT| of FFT_SIZE samples (Hann window), bins 0..FFT_SIZE/2. Pure Python radix-2."""
+    a = [complex(samples[_BITREV[i]] * _HANN[_BITREV[i]], 0.0) for i in range(FFT_SIZE)]
+    size = 2
+    while size <= FFT_SIZE:
+        half = size // 2
+        tw = _TWIDDLES[size]
+        for start in range(0, FFT_SIZE, size):
+            for k in range(half):
+                u = a[start + k]
+                v = a[start + k + half] * tw[k]
+                a[start + k] = u + v
+                a[start + k + half] = u - v
+        size *= 2
+    return [abs(c) for c in a[: FFT_SIZE // 2 + 1]]
+
+
 class AudioLevelMonitor:
     def __init__(self, logger=None, source="LedFx_Bus.monitor"):
         self.logger = logger
         self.source = source
         self.levels = {"rms": 0.0, "sub_808": 0.0, "kick_punch": 0.0, "mid_high": 0.0, "active": False,
+                       "synth_band": 0.0,   # ~170 Hz - 3.5 kHz: where synth leads / pads / chords live
+                       # FFT of the synth band, ~15x per second:
+                       "tonality": 0.0,     # 0 = noise (drums, hats) ... 1 = clear notes (synths, vocals)
+                       "flux": 1.0,         # how much the notes change frame to frame (vocals/drums move, synths hold)
+                       "fft_seq": 0,
                        # bass onset strength per 16 ms chunk, last 8 s (for BPM detection)
                        "onset_env": deque(maxlen=int(ENVELOPE_RATE * 8))}
         self._thread = None
@@ -47,8 +77,13 @@ class AudioLevelMonitor:
             lp_kick = 0.0
             alpha_sub = 0.028
             alpha_kick = 0.068
+            alpha_air = 0.75      # ~3.5 kHz low-pass: keeps hats / cymbal air out of the synth band
+            lp_air = 0.0
             prev_bass = 0.0
             onset_env = self.levels["onset_env"]
+            history = deque(maxlen=FFT_SIZE)
+            chunk_no = 0
+            prev_mags = None
 
             while True:
                 raw = proc.stdout.read(chunk_bytes)
@@ -58,10 +93,15 @@ class AudioLevelMonitor:
                         self.logger.error("parec audio stream from %s stopped. %s", self.source, err)
                     break
                 samples = struct.unpack("<256h", raw)
+                history.extend(s / 32768.0 for s in samples)
+                chunk_no += 1
+                if chunk_no % 4 == 0 and len(history) == FFT_SIZE:
+                    prev_mags = self._analyse_spectrum(list(history), prev_mags)
                 sum_sq = 0.0
                 sub_sq = 0.0
                 punch_sq = 0.0
                 high_sq = 0.0
+                synth_sq = 0.0
                 for s in samples:
                     x = s / 32768.0
                     sum_sq += x * x
@@ -72,6 +112,9 @@ class AudioLevelMonitor:
                     punch_sq += band_punch * band_punch
                     band_high = x - lp_kick
                     high_sq += band_high * band_high
+                    lp_air += alpha_air * (x - lp_air)
+                    band_synth = lp_air - lp_kick
+                    synth_sq += band_synth * band_synth
 
                 rms = math.sqrt(sum_sq / 256.0)
                 bass = math.log1p(200.0 * (sub_sq + punch_sq) / 256.0)
@@ -82,6 +125,7 @@ class AudioLevelMonitor:
                     self.levels["sub_808"] = math.sqrt(sub_sq / 256.0) * 3.1
                     self.levels["kick_punch"] = math.sqrt(punch_sq / 256.0) * 3.4
                     self.levels["mid_high"] = math.sqrt(high_sq / 256.0)
+                    self.levels["synth_band"] = math.sqrt(synth_sq / 256.0)
                     self.levels["active"] = True
         except Exception as exc:  # noqa: BLE001 - log every failure, never crash the bridge
             if self.logger:
@@ -89,8 +133,25 @@ class AudioLevelMonitor:
         self.levels["active"] = False
 
 
+    def _analyse_spectrum(self, samples, prev_mags):
+        mags = fft_magnitudes(samples)
+        band = [mags[i] + 1e-7 for i in SYNTH_BINS]
+        mean = sum(band) / len(band)
+        if mean < 1e-4:
+            return band
+        geo = math.exp(sum(math.log(m) for m in band) / len(band))
+        self.levels["tonality"] = max(0.0, min(1.0, 1.0 - geo / mean))
+        if prev_mags is not None:
+            self.levels["flux"] = sum(abs(m - p) for m, p in zip(band, prev_mags)) / (sum(band) + 1e-6)
+        self.levels["fft_seq"] += 1
+        return band
+
+
 class BeatTracker:
     """Kick onsets -> tempo_mult (0.75..1.6, 1.0 ~ 128 BPM) and climax_level (0..1)."""
+
+    SYNTH_TONAL_MIN = 0.55    # calibrated live: drums ~0.6 tonal / ~0.9 flux, held synth ~0.87 / ~0.38
+    SYNTH_FLUX_MAX = 0.55
 
     def __init__(self, levels):
         self.levels = levels
@@ -113,6 +174,16 @@ class BeatTracker:
         self._raw_bpms = deque(maxlen=5)
         self._next_bpm_time = 0.0
         self._last_confident = 0.0
+        # Synth detection: sustained, steady energy in the synth band (leads, supersaws, pads).
+        self.synth_level = 0.0      # 0..1
+        self.synth = False          # with hysteresis
+        self._syn_slow = 0.0
+        self._syn_long = 0.0
+        self._tonal = 0.0
+        self._flux = 1.0
+        self._fft_seq_seen = -1
+        self._synth_since = None
+        self._synth_quiet_since = None
 
     def estimate_bpm(self, now):
         """Tempo from the autocorrelation of the bass onset envelope over the last 6 s.
@@ -182,6 +253,33 @@ class BeatTracker:
             return 0.0
         return total
 
+    def update_synth(self, lv, now):
+        """Synth = clear notes (tonal spectrum) that HOLD (low spectral flux) with real energy in
+        the synth band. Drums/hats are noise (low tonality); vocals glide and articulate (high flux)."""
+        if lv["fft_seq"] != self._fft_seq_seen:
+            self._fft_seq_seen = lv["fft_seq"]
+            self._tonal += (lv["tonality"] - self._tonal) * 0.15
+            self._flux += (lv["flux"] - self._flux) * 0.15
+        if lv["active"]:
+            band = lv["synth_band"]
+            self._syn_slow += (band - self._syn_slow) * 0.03
+            self._syn_long += (band - self._syn_long) * 0.002
+        tonal = min(1.0, max(0.0, (self._tonal - self.SYNTH_TONAL_MIN) / 0.2))
+        holds = min(1.0, max(0.0, (self.SYNTH_FLUX_MAX - self._flux) / 0.25))
+        present = min(1.0, max(0.0, (self._syn_slow / max(1e-4, self._syn_long) - 0.6) / 0.4))
+        target = tonal * holds * present if lv["active"] else 0.0
+        self.synth_level += (target - self.synth_level) * 0.04
+        if self.synth_level >= 0.55:
+            self._synth_quiet_since = None
+            self._synth_since = self._synth_since or now
+            if now - self._synth_since >= 1.0:
+                self.synth = True
+        elif self.synth_level < 0.35:
+            self._synth_since = None
+            self._synth_quiet_since = self._synth_quiet_since or now
+            if now - self._synth_quiet_since >= 2.0:
+                self.synth = False
+
     def rising_for(self, now):
         """Seconds the music has been getting louder (0 if it isn't)."""
         return 0.0 if self.rising_since is None else now - self.rising_since
@@ -246,6 +344,8 @@ class BeatTracker:
             raw_climax = min(1.0, energy_surge * tempo_gate * kick_density_gate)
         else:
             raw_climax = 0.0
+
+        self.update_synth(lv, now)
 
         if now >= self._next_bpm_time:
             self.estimate_bpm(now)

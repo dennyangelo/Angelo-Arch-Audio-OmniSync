@@ -67,7 +67,7 @@ def main():
     ctx = PresetContext(
         palette=palette_for(args.color), color_name=args.color,
         background_enabled=args.bg, background_hex=bg_hex, background_brightness=bg_brightness,
-        background_targets=background_targets, speed=args.speed, detect=args.detect,
+        background_targets=background_targets, speed=args.speed, detect=args.detect, opacity=args.opacity,
         desk_virtuals=desk, tv_virtual=tv, stock_effects=load_stock_effects(), logger=log,
     )
     try:
