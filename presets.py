@@ -838,15 +838,16 @@ class DynamicPreset(Preset):
             "multiplier": self.extreme_multiplier(),
             "mirror": mirror,
             "flip": flip,
-            "blur": {"keyboard": 0.4, "tv": 0.8}[role],
+            "blur": {"keyboard": 1.3, "tv": 1.2}[role],   # soft edges: the bar glides, not a hard block
             "decay": self.extreme_decay(ctx, tempo_mult),
         })
         return "blade_power_plus", cfg
 
     def extreme_decay(self, ctx, tempo_mult=None):
-        """Flash length in EXTREME; in the white-out shorter, so every kick blinks on and off."""
+        """Flash length in EXTREME: each kick fades out over ~40% of a beat (smooth tail instead of a
+        hard on/off blink); in the white-out a bit shorter, so the kicks stay apart."""
         tempo = self.tempo_now if tempo_mult is None else tempo_mult
-        return self.flash_decay(tempo, ctx.speed, 0.22 - 0.1 * min(1.0, self.white / 0.85))
+        return self.flash_decay(tempo, ctx.speed, 0.42 - 0.1 * min(1.0, self.white / 0.85))
 
     def extreme_multiplier(self):
         """In the white-out the bar needs a real kick to fill the keyboard: a long, distorted
