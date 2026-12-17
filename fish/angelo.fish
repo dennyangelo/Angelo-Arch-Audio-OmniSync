@@ -46,7 +46,7 @@ return 0
 end
 
 echo "2. OpenRGB & LedFx config automatisch controleren..."
-    if not ss -tln | grep -q ":6742 "
+    if not ss -tln | grep -q ":6742 "; or not openrgb --client 127.0.0.1:6742 --device 1 --mode direct >/dev/null 2>&1
         pkill -9 -x openrgb 2>/dev/null
         sleep 0.4
         openrgb --server --server-port 6742 >/dev/null 2>&1 &
