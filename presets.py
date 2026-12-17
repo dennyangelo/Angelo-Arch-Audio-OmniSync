@@ -162,6 +162,7 @@ class Preset:
 
     # --- TV Ambilight (any color, see philips_tv.AmbilightColor) --------------------------------
     TV_FLASH_SECONDS = 0.11
+    TV_EASE = 2.5             # s: glide back into a calmer look (e.g. from the rainbow to your yellow)
     # Same rainbow (and order) as the Govee strip, so the room lights match.
     TV_RAINBOW = ((255, 0, 0), (255, 120, 0), (255, 200, 0), (0, 255, 0), (0, 199, 140), (0, 0, 255),
                   (128, 0, 128), (255, 0, 178))
@@ -183,91 +184,148 @@ class Preset:
         st["level"] += (min(1.0, beats.activity * 1.4) - st["level"]) * 0.05
         dim = max(0.05, min(1.0, getattr(ctx, "opacity", 1.0)))    # opacity:% dims the TV too
 
+        def send(h, s_, b, delta=(0, 0, 0), speed=255):
+            st["shown"] = (h % 256, s_, b)
+            st["last_sent"] = now
+            tv.set(h, s_, b, delta=delta, speed=speed)
+
+        def eased(h, s_, b):
+            """Right after switching to a calmer mode: glide from what the TV showed to the new
+            look over TV_EASE seconds (smoothstep) instead of jumping."""
+            ease = st.get("ease")
+            if not ease:
+                return h, s_, b
+            p_ = min(1.0, (now - ease[0]) / self.TV_EASE)
+            if p_ >= 1.0:
+                st["ease"] = None
+                return h, s_, b
+            k = p_ * p_ * (3 - 2 * p_)
+            h0, s0, b0 = ease[1]
+            dh = ((h - h0 + 128) % 256) - 128                # shortest way around the color wheel
+            return (h0 + dh * k) % 256, s0 + (s_ - s0) * k, b0 + (b - b0) * k
+
+        # Slow sway of the hue around your color in the calmer modes (a little back and forth).
+        sway = 14 * math.sin(now * 2 * math.pi / 9.0)
+
+        rank = {"idle": 0, "synth": 0, "pulse": 1, "kicks": 2, "flash": 3}
         if mode != st.get("mode"):
+            calmer = rank.get(mode, 0) < rank.get(st.get("mode"), 0)
             st["mode"] = mode
+            st["strobe"] = []
+            if calmer and st.get("shown"):
+                st["ease"] = (now, st["shown"])              # glide back, e.g. to your yellow
             if mode == "flash":                             # the drop hits: instant white punch
+                st["ease"] = None
                 st["fall_at"] = now + 0.15
-                tv.set(0, 0, round(255 * dim))
+                send(0, 0, round(255 * dim))
                 return
 
         if mode in ("idle", "synth"):
-            if now - st.get("idle_sent", 0.0) >= 0.5:      # gentle: at most 2 updates/s
+            gap = 0.2 if st.get("ease") else 0.5             # gliding: 5 small steps/s, else 2/s
+            if now - st.get("idle_sent", 0.0) >= gap:
                 st["idle_sent"] = now
-                level = round((70 + 130 * st["level"]) / 30) * 30
+                level = round((70 + 130 * st["level"]) / 10) * 10
                 if mode == "synth":                          # melody: the TV's own drift, wider + colorful
-                    tv.set(hue, sat, level * dim, delta=(40, 60, round(60 * dim)), speed=110)
+                    h_, s_, b_ = eased(hue + sway * 2, sat, level * dim)
+                    send(h_, s_, b_, delta=(40, 60, round(60 * dim)), speed=110)
                 else:
-                    tv.set(hue, sat, level * dim, delta=(6, 25, round(50 * dim)), speed=25)
+                    h_, s_, b_ = eased(hue + sway, sat, level * dim)
+                    send(h_, s_, b_, delta=(14, 30, round(50 * dim)), speed=40)
             return
 
-        # Blink as fast as the TV allows (~8 color changes/s): a flash on every kick, back down
-        # ~0.1 s later, and when the tempo leaves room also a shorter flash on the off-beat
-        # (kick + fall + off-beat = 3 changes per beat -> up to ~155 BPM; below ~110 BPM the
-        # off-beat gets its own fall too).
-        fire, offbeat = False, False
-        grid = beats.beat_grid(now)
-        period = grid[1] if grid else None
-        if period and mode in ("flash", "kicks"):
-            per_beat = 4 if period >= 0.55 else 3
-            sub = 2 if per_beat / period <= 7.8 else 1
-        else:
-            sub = 1
-        target = beats.next_on_grid(now, sub)
+        # Bass-driven: every kick a flash as bright as the bass is strong, then the light eases
+        # down in steps (~7 changes/s max, within what the TV takes) to a glow that FOLLOWS the
+        # bass. Without bass it stays calm: no flashes on hi-hats/vocals, a low steady glow.
+        lv = getattr(beats, "levels", {}) or {}
+        sub = lv.get("sub_808", 0.0) if lv.get("active") else 0.0
+        # relative to this song's strongest bass (forgets in ~1 min), never below an absolute floor:
+        # a song without real bass stays low instead of being scaled up
+        st["sub_peak"] = max(sub, st.get("sub_peak", 0.0) * 0.9995)
+        bass_now = min(1.0, sub / max(0.35, st["sub_peak"] * 0.85))
+        st["bass"] = st.get("bass", 0.0) + (bass_now - st.get("bass", 0.0)) * 0.25   # smooth, no jitter
+        # how hard the recent kicks hit (the flash is sent BEFORE its kick sounds, so it can't
+        # measure that kick itself)
+        st["kick_bass"] = max(bass_now, st.get("kick_bass", 0.0) * 0.985)
+
+        fire = False
+        target = beats.next_on_grid(now, 1)
         if target is not None:
             when, step = target
             if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
                 fire, st["fired_for"] = True, when
-                beat_pos = ((when - grid[0]) / period) % 1.0
-                offbeat = sub == 2 and 0.25 < beat_pos < 0.75
         elif beats.kick_candidate:
             fire = True
-        if fire:
-            # the flash shows ~LATENCY after sending; the fall must show ~0.1 s after the flash,
-            # so it goes out 0.1 s after the flash request (not after LATENCY again)
-            fall = offbeat and period is not None and period >= 0.55
-            st["fall_at"] = now + self.TV_FLASH_SECONDS if (not offbeat or fall) else None
-            if not offbeat:
-                st["index"] += 1
-        falling = st.get("fall_at") and now >= st["fall_at"]
-        if falling:
-            st["fall_at"] = None
-
-        base = (90 + 70 * st["level"]) * dim                 # follows the bass/loudness between kicks
-        if mode == "pulse":                                  # soft part with kicks: your color blooms
-            if fire:
-                tv.set(hue, sat, 230 * dim)
-            elif falling or not st.get("fall_at"):
-                tv.set(hue, sat, base * 0.8, delta=(4, 15, round(30 * dim)), speed=30)
-            return
-        if mode == "kicks":                                  # groove: your color + white
-            if fire and offbeat:
-                tv.set(hue, sat * 0.35, 190 * dim, delta=(8, 90, 30), speed=200)   # soft white-ish
-            elif fire:
-                whiter = 0.55 if st["index"] % 2 else 0.15  # every other kick (almost) white
-                tv.set(hue, sat * whiter, 255 * dim, delta=(8, 90, 30), speed=200)
-            elif falling:
-                tv.set(hue, sat, (40 + 50 * st["level"]) * dim, delta=(6, 60, 40), speed=120)
-            return
-        # flash (EXTREME), like the Govee strip: every kick a hard flash in the next rainbow color
-        # (your color mixed in on every other kick), the off-beat a white flash, back down to a dim
-        # glow in between. At the absolute max the flashes fall back to WHITE (trippy -> white).
+        if fire and st["kick_bass"] < 0.3 and mode != "flash":
+            fire = False                                     # a 'kick' without bass: stay calm
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
-        if fire and offbeat:
-            tv.set(hue, sat * 0.25 * (1.0 - white), 200 * dim, delta=(20, 60, 30), speed=255)
-        elif fire:
+        # heavy part (loudest scene / white-out): STROBE: color flash -> black -> white flash
+        heavy = mode == "flash" and (getattr(beats, "scene", "") == "max" or white > 0.2)
+        grid = beats.beat_grid(now) if hasattr(beats, "beat_grid") else None
+        beat_len = grid[1] if grid else beat_seconds
+
+        if fire and heavy:
+            st["index"] += 1
             r_, g_, b_ = self.TV_RAINBOW[st["index"] % len(self.TV_RAINBOW)]
             if st["index"] % 2:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
-            # a touch of white in every flash, and every 4th flash a white punch
-            f_sat = 0.0 if st["index"] % 4 == 3 else f_sat * 0.8
-            # wide hue spread on the flash = the closest this TV gets to a rainbow gradient
-            tv.set(f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white), 255 * dim, delta=(45, 40, 20), speed=255)
-        elif falling:
-            if white > 0.2:
-                tv.set(hue, sat * (1.0 - 0.9 * white), (120 + 100 * white) * dim)   # into white
+            send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(30, 40, 0), speed=255)
+            # black after ~0.11 s; a white flash on the off-beat if the beat leaves room
+            # (3 changes per beat: <= ~8/s up to ~155 BPM)
+            st["strobe"] = [(now + 0.11, (hue, sat, 0))]
+            if beat_len >= 0.36:
+                st["strobe"].append((now + beat_len / 2, (hue, 0, 255 * dim)))
+            st["kick_t"], st["kick_level"] = now, 255
+            return
+        if heavy:
+            if st.get("strobe") and now >= st["strobe"][0][0]:
+                _t, (h_, s_, b_) = st["strobe"].pop(0)
+                send(h_, s_, b_)
+            return
+
+        if fire:
+            st["index"] += 1
+            st["kick_t"] = now
+            st["kick_level"] = 140 + 115 * max(st["kick_bass"], 0.5 if mode == "flash" else 0.0)
+            if mode == "flash":
+                r_, g_, b_ = self.TV_RAINBOW[st["index"] % len(self.TV_RAINBOW)]
+                if st["index"] % 2:
+                    r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
+                f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
+                f_sat = 0.0 if st["index"] % 4 == 3 else f_sat * 0.8     # white punch every 4th
+                st["flash_color"] = (f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white))
+            elif mode == "kicks":
+                st["flash_color"] = (hue, sat * (0.55 if st["index"] % 2 else 0.2))   # your color / white
             else:
-                tv.set(hue, sat, (30 + 40 * st["level"]) * dim, delta=(10, 40, 30), speed=150)  # dim glow
+                st["flash_color"] = (hue, sat)
+            c_hue, c_sat = st["flash_color"]
+            st["last_bri"] = st["kick_level"]
+            st["ease"] = None                                # a kick cuts through any glide
+            send(c_hue, c_sat, st["kick_level"] * dim, delta=(20 if mode == "flash" else 6, 50, 20), speed=255)
+            return
+
+        # between kicks: decay from the flash towards the bass glow (exponential, ~0.15 s)
+        glow_lo, glow_hi = {"flash": (25, 150), "kicks": (35, 150), "pulse": (60, 120)}[mode]
+        glow = glow_lo + (glow_hi - glow_lo) * st["bass"]
+        since = now - st.get("kick_t", -10.0)
+        level = max(glow, st.get("kick_level", 0) * math.exp(-since / 0.22))   # 2-3 soft steps down
+        if target is not None and target[0] - tv.LATENCY - now < 0.15:
+            return                    # a kick flash goes out within 0.15 s: don't make it wait
+        last = st.get("last_bri", 0)
+        gliding = bool(st.get("ease"))
+        if now - st.get("last_sent", 0.0) < (0.2 if gliding else 0.12) or \
+                (not gliding and abs(level - last) < (25 if since < 1.0 else 15)):
+            return                                           # small change / keep the TV's rate
+        st["last_bri"] = level
+        if level > glow + 15 and st.get("flash_color"):
+            c_hue, c_sat = st["flash_color"]                 # still the flash, fading
+        elif mode == "flash" and white > 0.2:
+            c_hue, c_sat = hue, sat * (1.0 - 0.9 * white)    # absolute max: falls back to white
+            level = max(level, 120 + 100 * white)
+        else:
+            c_hue, c_sat = hue + sway * 0.6, sat             # your color glow, breathing with the bass
+        h_, s_, b_ = eased(c_hue, c_sat, round(level / 10) * 10 * dim)
+        send(h_, s_, b_, delta=(10, 40, 30), speed=150)
 
 
 # ---------------------------------------------------------------------------
