@@ -45,11 +45,17 @@ return 0
 end
 
 echo "2. OpenRGB & LedFx config automatisch controleren..."
-if not pgrep -x openrgb >/dev/null
-openrgb --server --server-port 6742 >/dev/null 2>&1 &
-disown 2>/dev/null
-sleep 2.0
-end
+    if not ss -tln | grep -q ":6742 "
+        pkill -9 -x openrgb 2>/dev/null
+        sleep 0.4
+        openrgb --server --server-port 6742 >/dev/null 2>&1 &
+        disown 2>/dev/null
+        for _i in (seq 1 25)
+            ss -tln | grep -q ":6742 "; and break
+            sleep 0.2
+        end
+        sleep 0.5
+    end
 openrgb --client 127.0.0.1:6742 --mode direct >/dev/null 2>&1
 
 test -f ~/.ledfx/config.json.golden; and cp ~/.ledfx/config.json.golden ~/.ledfx/config.json

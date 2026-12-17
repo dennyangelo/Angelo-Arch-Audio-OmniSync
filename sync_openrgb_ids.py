@@ -9,7 +9,7 @@ def sync_ids():
     try:
         out = subprocess.check_output(
             ["openrgb", "--client", "127.0.0.1:6742", "--list-devices"],
-            timeout=3,
+            timeout=8,
         ).decode(errors="ignore")
         id_map = {}
         for line in out.splitlines():
