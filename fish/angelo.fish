@@ -155,6 +155,7 @@ bash -c 'while pgrep -f ledfx >/dev/null; do ~/route_yt_bus.sh; sleep 2; done' >
 disown 2>/dev/null
 end
 
+sleep 0.8
 python3 ~/govee-ledfx-sync/sync_openrgb_ids.py status
 echo "Klaar! Modus: $mode (noleds: $noleds $color_arg)"
 end
