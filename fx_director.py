@@ -80,7 +80,11 @@ def main():
     ctx.tv_styles = None
     if args.philips:
         from philips_tv import AmbilightColor, PhilipsTV
-        ctx.tv_styles = AmbilightColor(PhilipsTV.from_settings(log, settings), log).start(
+        try:
+            latency = max(0.0, min(400.0, float(settings.get("tv", "latency_ms", fallback="150")))) / 1000.0
+        except ValueError:
+            latency = None
+        ctx.tv_styles = AmbilightColor(PhilipsTV.from_settings(log, settings), log, latency).start(
             settings.getboolean("tv", "screen_off_if_tv_was_off", fallback=True))
     preset = create_preset(args.preset)
     log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f detect=%.2f opacity=%.2f desk=%s tv=%s",

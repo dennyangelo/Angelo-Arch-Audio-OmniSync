@@ -150,12 +150,14 @@ class AmbilightColor:
     """Non-blocking Ambilight color: set() records the wanted config, a worker thread sends the
     latest one (one fresh connection per request: the TV drops keep-alive), max ~25 changes/s."""
 
-    MIN_INTERVAL = 0.1      # the TV's web server chokes above ~8 requests/s
-    LATENCY = 0.09          # s from 'send' to visible light; flashes are sent this much early
+    MIN_INTERVAL = 0.12     # counted from the START of a request: max ~8 requests/s (the TV chokes above)
+    LATENCY = 0.15          # s from 'send' to visible light (WiFi + the TV); flashes go out this early
 
-    def __init__(self, tv, log):
+    def __init__(self, tv, log, latency=None):
         self.tv = tv
         self.log = log
+        self.base_latency = self.LATENCY if latency is None else latency
+        self._recent = []       # recent request times: a slow WiFi moment sends flashes earlier
         self.wanted = None
         self.sent = None
         self.ready = False
@@ -204,7 +206,14 @@ class AmbilightColor:
             started = time.monotonic()
             ok = self.tv.post("ambilight/currentconfiguration", hue_config(hue, sat, bri, delta, speed),
                               timeout=0.6, quiet=True)
-            self._stats.append((time.monotonic() - started, ok))
+            took_s = time.monotonic() - started
+            self._stats.append((took_s, ok))
+            if ok:
+                self._recent = (self._recent + [took_s])[-20:]
+                med = sorted(self._recent)[len(self._recent) // 2]
+                # the TV shows the color ~when the request returns: extra network time on top of
+                # the usual ~30 ms means flashes must leave earlier
+                self.LATENCY = min(0.35, self.base_latency + max(0.0, med - 0.03))
             if len(self._stats) >= 100:
                 took = sorted(t for t, _ in self._stats)
                 self.log.info("TV: last 100 color changes: median %.0f ms, slowest %.0f ms, %d failed",
@@ -216,7 +225,9 @@ class AmbilightColor:
                 self.failures += 1
                 if self.failures in (1, 50):
                     self.log.warning("TV did not take an Ambilight color (%d in a row)", self.failures)
-            time.sleep(self.MIN_INTERVAL)
+            # keep the TV's request rate, but count the request itself: a flash right after a
+            # fall-back waits ~80 ms instead of ~130
+            time.sleep(max(0.0, self.MIN_INTERVAL - (time.monotonic() - started)))
             if self.wanted != self.sent:
                 self._wake.set()
 

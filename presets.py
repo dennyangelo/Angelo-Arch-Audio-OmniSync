@@ -241,6 +241,8 @@ class Preset:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
             st["fall_at"] = now + tv.LATENCY + self.TV_FLASH_SECONDS
+            # a touch of white in every flash, and every 4th flash a white punch
+            f_sat = 0.0 if st["index"] % 4 == 3 else f_sat * 0.8
             # wide hue spread on the flash = the closest this TV gets to a rainbow gradient
             tv.set(f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white), 255 * dim, delta=(45, 40, 20), speed=255)
         elif st.get("fall_at") and now >= st["fall_at"]:

@@ -1221,6 +1221,9 @@ SETTING_DEFS = {
     "tv.screen_off": ("tv", "screen_off_if_tv_was_off", "TV was off -> only the Ambilight, screen stays off",
                       yes_no, str),
     "tv.ips": ("tv", "ips", "TV IP address(es), comma separated", lambda v: ", ".join(split_list(v)), str),
+    "tv.latency": ("tv", "latency_ms", "send TV flashes this early (WiFi + TV delay); higher = earlier",
+                   lambda v: str(max(0, min(400, int(float(v.strip().lower().replace("ms", "").strip() or 150))))),
+                   lambda x: f"{x or 150} ms"),
     "govee": ("govee", "enabled", "use the Govee LED strip", yes_no, str),
     "govee.mac": ("govee", "mac", "Bluetooth MAC of the Govee strip",
                   lambda v: v.strip().upper() if MAC_PATTERN.match(v.strip())
@@ -1330,7 +1333,7 @@ def command_settings(words, settings, devices):
          ["bg.color", "bg.brightness", "dark.color", "dark.brightness", "bg.devices"]),
         ("fx", "default speed, detection and overall brightness", ["speed", "detect", "opacity"]),
         ("devices", "audio outputs: add or remove (speakers, headphones, sound cards)", []),
-        ("tv", "Philips Ambilight TV", ["tv", "tv.screen_off", "tv.ips"]),
+        ("tv", "Philips Ambilight TV", ["tv", "tv.screen_off", "tv.ips", "tv.latency"]),
         ("govee", "Govee LED strip", ["govee", "govee.mac"]),
     ]
     say("angelo settings: optional, saved for every next run. Enter = keep, q = done.")

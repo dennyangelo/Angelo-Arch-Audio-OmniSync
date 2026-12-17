@@ -493,7 +493,7 @@ class BeatTracker:
             return None
         x = sum(math.cos(2 * math.pi * (t % period) / period) for t in kicks)
         y = sum(math.sin(2 * math.pi * (t % period) / period) for t in kicks)
-        if math.hypot(x, y) / len(kicks) < 0.8:
+        if math.hypot(x, y) / len(kicks) < 0.65:
             return None             # kicks don't line up well -> no prediction, follow live kicks
         phase = (math.atan2(y, x) / (2 * math.pi)) % 1.0 * period
         return phase, period
