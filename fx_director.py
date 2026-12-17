@@ -86,6 +86,10 @@ def main():
             latency = None
         ctx.tv_styles = AmbilightColor(PhilipsTV.from_settings(log, settings), log, latency).start(
             settings.getboolean("tv", "screen_off_if_tv_was_off", fallback=True))
+    # keyboard / mouse unplugged and plugged back in -> point LedFx at the live OpenRGB device again
+    import threading
+    from rgb_repair import watch
+    threading.Thread(target=watch, args=(log,), daemon=True, name="rgb-watch").start()
     preset = create_preset(args.preset)
     log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f detect=%.2f opacity=%.2f desk=%s tv=%s",
              args.preset, args.color, args.bg, bg_hex, bg_brightness, args.speed, args.detect, args.opacity, desk, tv)

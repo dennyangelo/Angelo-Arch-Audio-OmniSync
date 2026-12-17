@@ -45,7 +45,7 @@ NOTV_WORDS = {"notv", "noambi", "noambilight"}
 LAST_START_FILE = Path.home() / ".cache" / "angelo" / "last_start.json"
 BG_WORDS = {"--bg", "bg", "-bg"}
 RESTART_WORDS = {"--restart", "restart"}
-COMMAND_WORDS = {"settings", "setting", "instellingen", "config", "presets", "devices", "device", "status", "logs", "log", "tv", "ambi", "ambilight", "govee"}
+COMMAND_WORDS = {"fix", "repair", "herstel", "settings", "setting", "instellingen", "config", "presets", "devices", "device", "status", "logs", "log", "tv", "ambi", "ambilight", "govee"}
 
 # Value options: name -> (aliases, min %, max %, what it does). Typed as  name:150%  name=150%
 # --name=1.5  or a bare number (1.5 = 150%).
@@ -228,6 +228,7 @@ SETTINGS (saved, used by every next run)
 MORE
   angelo colors | presets | devices | status | tv | logs [name]
   angelo ambi on|off | govee on|off     one room light on/off, the rest keeps running
+  angelo fix                             keyboard/mouse dark after replugging? (automatic while running)
   angelo device scan                     list sound cards + paired Bluetooth devices
   angelo device add <name> <MAC|card>    add an audio output
   angelo device remove <name>
@@ -552,18 +553,10 @@ def ensure_openrgb_server():
 
 def sync_openrgb_device_ids():
     """OpenRGB numbers devices by detection order; write the live ids into the LedFx config."""
-    out = run(["openrgb", "--client", f"127.0.0.1:{OPENRGB_PORT}", "--list-devices"], timeout=8)
-    id_map = {}
-    for line in out.splitlines():
-        if ": " in line and line.split(": ", 1)[0].strip().isdigit():
-            idx, name = line.split(": ", 1)
-            low = name.lower()
-            if "keyboard" in low:
-                id_map.setdefault("pro-gaming-keyboard", int(idx))
-            elif "g502" in low:
-                id_map.setdefault("g502-x-plus", int(idx))
-            elif "asrock" in low:
-                id_map.setdefault("asrock-b650m-pro-rs", int(idx))
+    # newest index per device: after unplugging + replugging, OpenRGB appends the device again and
+    # the older entry with the same name is a dead handle (see rgb_repair.py)
+    from rgb_repair import live_ids
+    id_map = live_ids()
     if not id_map:
         log.warning("OpenRGB listed no devices; LedFx config ids left as they are")
         return
@@ -1012,6 +1005,17 @@ def command_status(settings):
     return 0
 
 
+def command_fix():
+    """Keyboard / mouse dark after unplugging? Point LedFx at the live OpenRGB devices again.
+    (While the lights run this happens by itself a few seconds after plugging back in.)"""
+    from rgb_repair import repair
+    if not openrgb_port_open():
+        raise UsageError("OpenRGB isn't running.", "Start the lights first, e.g.: angelo koptelefoon red")
+    fixed = repair(log)
+    say(f"Fixed: {', '.join(fixed)}" if fixed else "Everything already points at the right devices.")
+    return 0
+
+
 def command_logs(words):
     names = sorted(p.stem for p in LOG_DIR.glob("*.log"))
     if not names:
@@ -1409,6 +1413,8 @@ def main(argv):
         return command_device(words[1:], devices)
     if first in ("settings", "setting", "instellingen", "config"):
         return command_settings(words[1:], settings, devices)
+    if first in ("fix", "repair", "herstel"):
+        return command_fix()
     if first == "status":
         return command_status(settings)
     if first in ("logs", "log"):
