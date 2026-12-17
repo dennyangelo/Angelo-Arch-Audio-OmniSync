@@ -1,23 +1,26 @@
-# Govee H6125 + LedFx Audio Sync (CachyOS / PipeWire)
+# Room Sync (`govee-ledfx-sync` -> `ledfx-room-sync`)
 
-Volledige audio-reactieve lichtsync tussen **LedFx**, **OpenRGB** (Logitech G Pro toetsenbord & G502 X Plus muis) en een **Govee H6125** RGBIC LED-strip op CachyOS / Arch Linux.
+Full Linux audio-reactive lighting & audio-routing setup. Syncs my desk peripherals, room strip, and TV directly to whatever audio is playing through PipeWire + LedFx | controlled with one Fish command (`angelo`).
 
-## Directe installatie (vanaf 0)
+Built on CachyOS (Arch Linux, KDE Plasma 6 / Wayland, `fish`).
 
-```bash
-git clone [https://github.com/dennyangelo/govee-ledfx-sync.git](https://github.com/dennyangelo/govee-ledfx-sync.git) && cd govee-ledfx-sync && chmod +x install.sh && ./install.sh
-```
+## Hardware
 
-Controleer daarna op elk moment de status met `./install.sh --check`.
+- **Keyboard:** Logitech G Pro Gaming Keyboard (`pro-gaming-keyboard`, OpenRGB ID `1`, 93 pixels)
+- **Mouse:** Logitech G502 X PLUS Wireless (`g502-x-plus`, OpenRGB ID `0`, 8 pixels)
+- **Motherboard:** ASRock B650M Pro RS WiFi (`asrock-b650m-pro-rs`, OpenRGB ID `2`, 1 pixel)
+- **LED Strip:** Govee H6125 (Bluetooth LE via `bleak`)
+- **TV:** Philips Ambilight TV (JointSpace API port `1925` + DDP bridge on `4049/udp`)
+- **Audio outputs:**
+  - `Koptelefoon`: DT 770 Pro (Ryzen HD Audio, `10_00.6` analog stereo)
+  - `box`: Bluetooth speaker (`40:C1:F6:92:40:F6`)
 
-## Meegeleverde exacte hardware-instellingen
-- `config/ledfx_config.json` & `config/ledfx_stock.json`: Exacte LedFx virtuals, effecten en UDP-output (`127.0.0.1:4048`) voor toetsenbord, muis en Govee H6125.
-- `config/openrgb/`: OpenRGB device- en profielinstellingen (`~/.config/OpenRGB`) voor Logitech G Pro Gaming Keyboard en G502 X Plus.
-- `govee_ledfx.py`: Govee H6125 BLE MAC (`D4:AD:FC:6C:F4:D2`) + 60 FPS 3-bands audio-engine.
-- `fish/angelo.fish`: Audio-switching tussen koptelefoon (`10_00.6`) en Bluetooth-speaker (`40:C1:F6:92:40:F6`).
+## `angelo` CLI usage
 
-## Gebruik (Fish)
-- `angelo koptelefoon yellow` — 60 FPS sync via koptelefoon + gele tint
-- `angelo box rood` — 28 FPS sync via Bluetooth-speaker + rode tint
-- `angelo koptelefoon noleds` — Alleen keyboard/muis (Govee strip uit)
-- `angelo off` — Stop LedFx en zet de Govee strip uit
+```fish
+angelo                                   # show overview of commands
+angelo color ?                           # list available colors
+angelo koptelefoon [noleds] [color] [--bg]
+angelo box [noleds] [color] [--bg]
+angelo off                               # kill bridges & turn off room lights
+  ```
