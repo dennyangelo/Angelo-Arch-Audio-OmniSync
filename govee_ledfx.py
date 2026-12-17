@@ -321,6 +321,7 @@ class StageFx:
         self.roll = (self.roll + dt / beat * 0.25 * FX_SPEED) % 1.0       # 1 roll per 4 beats
 
         dark, mid, light = ACTIVE_PALETTE
+        warm, cool = hue_turn(mid, -28), hue_turn(mid, 28)      # same tints as the TV (presets.room_zone)
         k, lag, bass = self.kick_env, self.lag_env, self.bass
         beats_now = now / beat                       # time in beats: everything moves ON the tempo
         st = self.stage
@@ -346,12 +347,15 @@ class StageFx:
             for z in range(5):
                 wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 16.0 - z * 0.6)       # slow drift ->
                 tone = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 20.0 + z * 0.5)
-                c = lerp_color(dark, mid, 0.65 + 0.35 * tone)
+                drift = math.sin(now * 2 * math.pi / 26.0 + z * 0.4)                  # slow hue drift
+                base = lerp_color(mid, warm if drift < 0 else cool, abs(drift) * 0.45)
+                c = lerp_color(dark, base, 0.65 + 0.35 * tone)
                 zones[z] = scale(c, 0.05 + (0.18 + 0.12 * wave + 0.08 * breath + 0.1 * bass) * min(1.0, loud * 1.3))
         elif st == "pulse":
             # every kick blooms softly from the center out (lag = the outer zones follow)
             drift = [0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.9) for z in range(5)]
-            base = [scale(mid, 0.07 + 0.12 * d + 0.08 * bass) for d in drift]   # dim, slowly moving
+            base = [scale(lerp_color(mid, warm if d < 0.5 else cool, abs(d - 0.5) * 1.2), 0.07 + 0.12 * d + 0.08 * bass)
+                    for d in drift]                                         # dim, slowly moving tints
             bloom = [lag * 0.6, max(k * 0.6, lag * 0.85), k, max(k * 0.6, lag * 0.85), lag * 0.6]
             top = scale(lerp_color(mid, light, 0.3), 0.45 + 0.55 * min(1.0, self.loud * 1.2))
             zones = [lerp_color(base[z], top, bloom[z]) for z in range(5)]
@@ -359,7 +363,7 @@ class StageFx:
             # your color + white flowing over the strip, gently brighter on every kick
             level = 0.06 + 0.86 * k * max(0.7, self.flash_level) + 0.08 * bass      # off -> ON on the kick
             peak = WHITE if self.loud >= 0.85 else lerp_color(light, mid, 0.3)   # white = max power only
-            zones = [scale(c, level) for c in roll([mid, light, peak, light, mid, dark], 1.0, 0.8)]
+            zones = [scale(c, level) for c in roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8)]
         elif st == "synth":
             zones = [scale(c, 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2
                            + 0.2 * bass + 0.3 * k)
@@ -403,6 +407,12 @@ class StageFx:
 
 
 STAGE_FX = None
+
+
+def hue_turn(c, degrees):
+    """The same color with its hue turned (your color's neighbor tints)."""
+    h, l_, s_ = colorsys.rgb_to_hls(*(x / 255 for x in c))
+    return tuple(int(round(x * 255)) for x in colorsys.hls_to_rgb((h + degrees / 360.0) % 1.0, l_, s_))
 
 
 def scale(c, f):

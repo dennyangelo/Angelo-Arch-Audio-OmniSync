@@ -349,7 +349,9 @@ class Preset:
             fire = False                                     # a 'kick' without bass: stay calm
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
         # heavy part (loudest scene / white-out): STROBE: color flash -> black -> white flash
-        heavy = mode == "flash" and (getattr(beats, "scene", "") == "max" or white > 0.2)
+        heavy_fn = getattr(self, "strobe_heavy", None)
+        heavy = mode == "flash" and (heavy_fn(ctx) if heavy_fn is not None
+                                     else (getattr(beats, "scene", "") == "max" or white > 0.2))
         strobe = heavy and getattr(ctx, "tv_strobe", True)   # only the heaviest parts (tv.strobe = no: never)
         grid = beats.beat_grid(now) if hasattr(beats, "beat_grid") else None
         beat_len = grid[1] if grid else beat_seconds
@@ -393,7 +395,8 @@ class Preset:
                 st["flash_color"] = (f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white))
             elif mode == "kicks":
                 # your color, a whiter one every other kick only when it's really loud
-                st["flash_color"] = (hue, sat * (0.55 if st["index"] % 2 and loud >= 0.8 else 0.9))
+                shift = (0, -20, 0, 20)[st["index"] % 4]           # your color / amber / your color / lime
+                st["flash_color"] = (hue + shift, sat * (0.55 if st["index"] % 2 and loud >= 0.8 else 0.9))
             else:
                 st["flash_color"] = (hue, sat)
             c_hue, c_sat = st["flash_color"]
@@ -1241,19 +1244,26 @@ class DynamicPreset(Preset):
             k = pos % 1.0
             return lerp(a, b, k * k * (3 - 2 * k))
 
+        def hue_turn(c, degrees):
+            h, l_, s_ = colorsys.rgb_to_hls(*(x / 255 for x in c))
+            return tuple(x * 255 for x in colorsys.hls_to_rgb((h + degrees / 360.0) % 1.0, l_, s_))
+
+        warm, cool = hue_turn(mid, -28), hue_turn(mid, 28)      # e.g. yellow -> amber/orange, lime
         white = (255, 255, 255)
         if stage == "calm":
             breath = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 12.0)
             wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 16.0 - z * 0.6)
             tone = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 20.0 + z * 0.5)
-            return scale(lerp(dark, mid, 0.65 + 0.35 * tone),
+            drift = math.sin(t * 2 * math.pi / 26.0 + z * 0.4)                 # slow hue drift
+            base = lerp(mid, warm if drift < 0 else cool, abs(drift) * 0.45)
+            return scale(lerp(dark, base, 0.65 + 0.35 * tone),
                          0.05 + (0.18 + 0.12 * wave + 0.08 * breath + 0.1 * bass) * min(1.0, loud * 1.3))
         if stage == "pulse":
             d = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 6.0 - z * 0.9)
-            return scale(mid, 0.07 + 0.12 * d + 0.08 * bass)
+            return scale(lerp(mid, warm if d < 0.5 else cool, abs(d - 0.5) * 1.2), 0.07 + 0.12 * d + 0.08 * bass)
         if stage in ("groove", "build"):
             peak = white if loud >= 0.85 else lerp(light, mid, 0.3)
-            return scale(roll([mid, light, peak, light, mid, dark], 1.0, 0.8), 0.06 + 0.08 * bass)
+            return scale(roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8), 0.06 + 0.08 * bass)
         if stage == "synth":
             lvl = 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2 + 0.2 * bass
             return scale(roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), white, mid], 0.5, 0.6), lvl)
@@ -1411,8 +1421,14 @@ class DynamicPreset(Preset):
 
     def strobe_heavy(self, ctx):
         beats = getattr(ctx, "beats", None)
-        return (self.stage == self.STAGE_DROP and self.drums
-                and ((beats is not None and beats.scene == "max") or self.white > 0.2))
+        # strobe = the real top only: the white-out, or the loudest scene held >= 6 s in the drop
+        # (before that the drop flashes + eases out; the strobe was coming in too soon)
+        max_held = (beats is not None and beats.scene == "max"
+                    and time.time() - self.drop_started >= self.STROBE_AFTER_DROP)
+        return self.stage == self.STAGE_DROP and self.drums and (max_held or self.white > 0.5)
+
+    STROBE_AFTER_DROP = 6.0
+    RISER_STROBE_FROM = 0.4     # the build-up strobe starts halfway the build-up, not right away
 
     def desk_strobe(self, ctx, kick_onset, now):
         """White strobe on keyboard + mouse + Govee at the loudest parts. With a beat grid the
@@ -1579,7 +1595,7 @@ class DynamicPreset(Preset):
     def riser_toggle_len(self):
         """Length of one on- or off-half of the accelerating strobe (seconds)."""
         beat = self.riser_beat()[1]
-        sub = 1 if self.riser < 0.35 else (2 if self.riser < 0.7 else 4)
+        sub = 1 if self.riser < 0.6 else (2 if self.riser < 0.85 else 4)
         return beat / sub / 2, sub
 
     def riser_index(self, t):
@@ -1593,7 +1609,7 @@ class DynamicPreset(Preset):
         return self.riser_epoch, int((t - anchor) // max(0.05, length))
 
     def desk_riser(self, ctx, now):
-        if self.riser_since is None:
+        if self.riser_since is None or self.riser < self.RISER_STROBE_FROM:
             return
         epoch, idx = self.riser_index(now)
         if (epoch, idx) == getattr(self, "desk_riser_idx", None):
@@ -1603,7 +1619,7 @@ class DynamicPreset(Preset):
         sub = self.riser_sub
         roles = ("keyboard",) if sub >= 4 else ("keyboard", "mouse")     # keep LedFx's request rate sane
         targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in roles]
-        depth = 0.25 + 0.65 * self.riser                                  # darker between the hits
+        depth = 0.15 + 0.75 * max(0.0, self.riser - self.RISER_STROBE_FROM) / (1 - self.RISER_STROBE_FROM)
         self.share_event({"ev": "rise", "t": time.time(), "on": on, "depth": round(depth, 2),
                           "riser": round(self.riser, 2)})
         self.strobe_patch(ctx, targets, time.monotonic(),
@@ -1686,7 +1702,7 @@ class DynamicPreset(Preset):
             tv_mode = "flash"         # the drop is detected: the TV strobes right away (no stage hold)
         if quiet and tv_mode == "kicks":
             tv_mode = "pulse"
-        if self.riser_since is not None and tv_mode != "flash":
+        if self.riser_since is not None and self.riser >= self.RISER_STROBE_FROM and tv_mode != "flash":
             tv_mode = "rise"          # build-up: the TV strobes along on the accelerating grid
         tv_mode = self.room_mode_for(tv_mode, now)
         self.tv_fade_tau = self.tv_fade_tau_for(shown)
