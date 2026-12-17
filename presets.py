@@ -622,12 +622,12 @@ class DynamicPreset(Preset):
         cfg = {k: v for k, v in common.items() if k != "fix_hues"}
         cfg.update({
             "gradient": self.color_gradient(ctx),
-            "gradient_roll": 0.0,
             "background_color": ctx.hex_mid,
             "background_brightness": self.CALM_BASE,
             "frequency_range": "Beat",
-            "mirror": True,
+            "mirror": role != "mouse",
             "multiplier": {"keyboard": 0.8}.get(role, self.gate_for(role)),
+            "gradient_roll": 1.0 if role == "mouse" else 0.0,       # mouse: your gradient slowly passes by
             "blur": {"keyboard": 1.5, "tv": 1.0, "mouse": 1.5}.get(role, 0.0),
             "decay": self.flash_decay(tempo_mult, ctx.speed, 0.4),
             "fix_hues": True,
@@ -754,7 +754,12 @@ class DynamicPreset(Preset):
         if role == "mouse":
             cfg.update({
                 "multiplier": self.gate_for("mouse"),
-                "flip": False,                    # always blooms from the center: calm, no side jumps
+                # Not mirrored: all 8 LEDs show their own part of the gradient (mirrored, 4 LEDs only
+                # ever showed its first colors), and it keeps rolling slowly, so over time every
+                # color of the gradient passes over the mouse.
+                "mirror": False,
+                "gradient_roll": clamp_roll(self.rainbow_roll(ctx) * 0.4),
+                "flip": False,
                 "blur": 1.5,
                 "decay": self.flash_decay(tempo_mult, ctx.speed, 0.4 if drop else 0.45),
                 "background_color": ctx.hex_mid,
@@ -770,7 +775,7 @@ class DynamicPreset(Preset):
 
     # Mouse (8 LEDs): only a real kick PEAK fills it (a held bass note doesn't keep it lit), a soft
     # spatial blur and a longer eased fade, on a dim base of your color: smooth instead of on/off.
-    MOUSE_GAIN = 0.7
+    MOUSE_GAIN = 0.85
     MOUSE_BASE = 0.1
 
     def gate_for(self, role):
