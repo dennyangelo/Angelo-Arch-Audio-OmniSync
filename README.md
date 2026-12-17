@@ -1,4 +1,4 @@
-# Room Sync (`govee-ledfx-sync` -> `ledfx-room-sync`)
+# Arch Linux / CachyOS audio-reactive RGB & ambilight sync for Logitech, ASRock, Govee H6125 & Philips Ambilight via PipeWire, LedFx & OpenRGB.
 
 Full Linux audio-reactive lighting & audio-routing setup. Syncs desk peripherals, room LED strip, motherboard, and TV directly to whatever audio is playing through PipeWire + LedFx, controlled with one Fish command (`angelo`).
 
