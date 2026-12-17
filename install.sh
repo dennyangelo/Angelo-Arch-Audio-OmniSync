@@ -161,3 +161,14 @@ if ! ss -tln 2>/dev/null | grep -q ":6742"; then
 fi
 
 run_check
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+echo "Installing systemd user services & removing duplicate OpenRGB autostart..."
+mkdir -p ~/.config/systemd/user
+cp -u "$REPO_DIR/systemd/openrgb.service" ~/.config/systemd/user/openrgb.service 2>/dev/null || true
+cp -u "$REPO_DIR/systemd/ledfx.service" ~/.config/systemd/user/ledfx.service 2>/dev/null || true
+rm -f ~/.config/autostart/OpenRGB.desktop
+systemctl --user daemon-reload
+systemctl --user enable --now openrgb.service 2>/dev/null || true
+systemctl --user enable ledfx.service 2>/dev/null || true
