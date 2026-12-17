@@ -1328,7 +1328,7 @@ class DynamicPreset(Preset):
     # yet. Keyboard + mouse, TV and Govee then strobe on an ACCELERATING grid (every beat -> every
     # half beat -> every quarter), deeper dark in between and whiter as it climbs: the opbouw that
     # hands over into the drop's strobe.
-    RISER_MIN_SECONDS = 1.2
+    RISER_MIN_SECONDS = 2.0
     RISER_FULL_SECONDS = 7.0
 
     def update_riser(self, ctx, now):
@@ -1361,8 +1361,13 @@ class DynamicPreset(Preset):
                 self.rise_start = None
             return
         self.riser_peak = max(self.riser_peak, e)
-        if e < self.riser_peak - 0.12 or e < 0.3 or now - self.riser_since > 20.0:
-            self.end_riser(ctx, now)
+        falling = e < self.riser_peak - 0.15 or e < 0.3
+        if falling:
+            self.riser_fall = getattr(self, "riser_fall", None) or now
+        else:
+            self.riser_fall = None
+        if (falling and now - self.riser_fall >= 1.0) or now - self.riser_since > 20.0:
+            self.end_riser(ctx, now)           # a short dip inside the build-up doesn't end it
             return
         self.riser_seen = now
         t_part = min(1.0, (now - self.riser_since) / self.RISER_FULL_SECONDS)
@@ -1374,7 +1379,7 @@ class DynamicPreset(Preset):
             self.riser_seen = now
             ctx.logger.info("dynamic: build-up over (level %.2f)%s", self.riser,
                             " -> DROP" if self.extreme else "")
-        self.riser_since, self.riser, self.rise_start = None, 0.0, None
+        self.riser_since, self.riser, self.rise_start, self.riser_fall = None, 0.0, None, None
         targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in ("keyboard", "mouse")]
         if targets:
             self.strobe_patch(ctx, targets, time.monotonic(), {"brightness": 1.0})
