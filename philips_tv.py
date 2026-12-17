@@ -192,6 +192,9 @@ class AmbilightColor:
 
     KEEP_ALIVE_SECONDS = 5.0
 
+    SCREEN_SWITCH_SECONDS = 90
+    standby_sent = -1e9
+
     def _keep_alive(self):
         """The TV goes to sleep (sleep timer, auto-off, remote) -> its Ambilight goes off too.
         While the lights run: switch Ambilight back on, screen as wanted (tv_state 'screen':
@@ -205,6 +208,12 @@ class AmbilightColor:
             state = load_tv_state() or {}
             screen_off = state.get("screen") == "off" or state.get("was_on") is False
             power = self.tv.power_state() if self.tv.find_ip(timeout=0.8) else None
+            # Going into Lounge Light (screen off, Ambilight on) the TV drops off the network for a
+            # while; waking it then would switch the screen back ON -> on/off loop. Wait it out.
+            switching = (time.time() - float(state.get("screen_at", 0) or 0) < self.SCREEN_SWITCH_SECONDS
+                         or time.monotonic() - self.standby_sent < self.SCREEN_SWITCH_SECONDS)
+            if power is None and switching:
+                continue
             if power is None:
                 if unreachable_since is None:
                     unreachable_since = time.monotonic()
@@ -230,9 +239,11 @@ class AmbilightColor:
                     # it fell asleep by itself = nobody watching: Ambilight only, screen off
                     # ('angelo tv screen on' keeps the screen on instead)
                     self.tv.set_screen_standby()
+                    self.standby_sent = time.monotonic()
                     time.sleep(1.5)
-            if screen_off and power == "On" and state.get("screen") == "off":
+            if screen_off and power == "On" and state.get("screen") == "off" and not switching:
                 self.tv.set_screen_standby()           # 'angelo tv screen off' while it was on
+                self.standby_sent = time.monotonic()
                 time.sleep(1.5)
             amb = self.tv.get("ambilight/power", timeout=1.0).get("power")
             if amb and amb != "On":
@@ -403,6 +414,7 @@ def main():
         want = sys.argv[2]
         state = load_tv_state() or {}
         state["screen"] = want
+        state["screen_at"] = time.time()      # the director's keep-alive waits while the TV switches
         save_tv_state(state)
         if not tv.find_ip():
             tv.send_wake_on_lan()
