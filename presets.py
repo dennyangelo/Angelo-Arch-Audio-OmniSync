@@ -184,6 +184,18 @@ class Preset:
 
     SYNC_ADDR = ("127.0.0.1", 4049)    # Govee bridge listens here (govee_ledfx.py)
 
+    def share_event(self, msg):
+        """One small UDP datagram to the Govee bridge (no wait)."""
+        sock = self.__dict__.get("_sync_sock")
+        if sock is None:
+            import socket
+            sock = self._sync_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setblocking(False)
+        try:
+            sock.sendto(json.dumps(msg).encode(), self.SYNC_ADDR)
+        except OSError:
+            pass
+
     def share_kick(self, show_at, hue01, sat01, level01, mode, strobe=False):
         """Tell the Govee bridge about a TV flash: WHEN it shows (wall clock) and in what color, so
         the strip pulses at the same moment in the same color. One small UDP datagram, no wait."""
@@ -1147,6 +1159,12 @@ class DynamicPreset(Preset):
     def share_state(self, now):
         """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out
         level and tempo, 5x per second. The bridge renders the same stage on the strip."""
+        live = (self.stage, round(self.white, 2), getattr(self, "fade_level", 1.0))
+        if live != getattr(self, "_live_sent", None) or now - getattr(self, "_live_at", 0.0) >= 0.1:
+            self._live_sent, self._live_at = live, now
+            self.share_event({"ev": "state", "t": now, "stage": self.stage, "white": round(self.white, 3),
+                              "bpm": round(self.tempo_now * 128, 1), "bri": round(live[2], 2),
+                              "riser": round(getattr(self, "riser", 0.0), 2)})
         if now - getattr(self, "_state_written", 0.0) < 0.2:
             return
         self._state_written = now
@@ -1200,9 +1218,10 @@ class DynamicPreset(Preset):
             # 1 -> level -> 1, eased (sine): down fast enough to hide the cut, up slowly
             dip = math.sin(math.pi * min(1.0, progress * 1.6)) if progress < 0.3125 else \
                 0.5 + 0.5 * math.cos(math.pi * (progress - 0.3125) / 0.6875)
-            ctx.set_brightness(1.0 - (1.0 - level) * dip)
+            self.fade_level = 1.0 - (1.0 - level) * dip
+            ctx.set_brightness(self.fade_level)
             if progress >= 1.0:
-                self.fade = None
+                self.fade, self.fade_level = None, 1.0
         # Absolute max: EXTREME melts into white (in place: gradient + background brightness).
         # Step per KICK, so the white builds up with the beat (and without kicks it doesn't move).
         step = 0.0
@@ -1278,17 +1297,18 @@ class DynamicPreset(Preset):
         if not kick_onset or not self.strobe_heavy(ctx):
             return
         targets = [vid for vid in ctx.desk_virtuals if self.role(ctx, vid) in ("keyboard", "mouse")]
-        if not targets:
-            return
         beat = 0.468 / max(0.5, self.tempo_now)
         t = time.monotonic()
         into = time.time() - self.drop_started
         level = 1.0 if into >= 3.0 else round(0.55 + 0.15 * into, 2)    # strobe grows into the drop
         offbeat = beat >= 0.36 and into >= 1.5
         moments = [t] + ([t + beat / 2] if offbeat else [])          # kick + off-beat
-        for at in moments:
-            self.strobe_at(ctx, targets, at, level)
-            self.strobe_at(ctx, targets, at + self.STROBE_ON, 0.0)
+        for i, at in enumerate(moments):
+            # the strip strobes white at the same moments as keyboard + mouse
+            self.share_event({"ev": "strobe", "t": time.time() + (at - t), "level": level, "off_beat": i > 0})
+            if targets:
+                self.strobe_at(ctx, targets, at, level)
+                self.strobe_at(ctx, targets, at + self.STROBE_ON, 0.0)
 
     def strobe_at(self, ctx, targets, at, level):
         self.strobe_patch(ctx, targets, at, None, level)
@@ -1411,6 +1431,8 @@ class DynamicPreset(Preset):
         roles = ("keyboard",) if sub >= 4 else ("keyboard", "mouse")     # keep LedFx's request rate sane
         targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in roles]
         depth = 0.25 + 0.65 * self.riser                                  # darker between the hits
+        self.share_event({"ev": "rise", "t": time.time(), "on": on, "depth": round(depth, 2),
+                          "riser": round(self.riser, 2)})
         self.strobe_patch(ctx, targets, time.monotonic(),
                           {"brightness": 1.0 if on else round(1.0 - depth, 2)})
 

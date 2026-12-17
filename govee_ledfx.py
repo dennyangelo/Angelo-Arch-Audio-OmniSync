@@ -174,6 +174,25 @@ class StageFx:
         self.flash_rgb = None
         self.flash_level = 1.0
         self.strobe_at = -10.0
+        self.strobe_rgb = None
+        self.live_at = -10.0         # last live state from the director (UDP, every frame change)
+        self.bri = 1.0               # the desk's transition brightness (fade dips between stages)
+        self.last_fire = -10.0
+        self.desk_strobes = []       # [(t, level)] white strobes together with keyboard + mouse
+        self.rise = None             # (at, on, depth, riser): build-up on/off with the keyboard
+
+    def fire(self, now, rgb=None, level=1.0):
+        """A kick on the strip: ON now (dedup: the own detector and the director's event for the
+        same kick only count once)."""
+        if now - self.last_fire < 0.12:
+            if rgb is not None:
+                self.flash_rgb, self.flash_level = rgb, level     # same kick: just take its color
+            return False
+        self.last_fire = now
+        self.kick_env, self.kicks = 1.0, self.kicks + 1
+        if rgb is not None:
+            self.flash_rgb, self.flash_level = rgb, level
+        return True
 
     def poll_sync(self, now):
         while True:
@@ -185,7 +204,21 @@ class StageFx:
                 msg = json.loads(data)
             except ValueError:
                 continue
-            if msg.get("ev") == "kick":
+            ev = msg.get("ev")
+            if ev == "state":
+                self.live_at, self.fresh = now, True
+                self.stage = msg.get("stage")
+                self.white = float(msg.get("white", 0.0))
+                self.bpm = max(60.0, min(200.0, float(msg.get("bpm", 128.0))))
+                self.bri = max(0.0, min(1.0, float(msg.get("bri", 1.0))))
+                continue
+            if ev == "strobe":
+                self.desk_strobes.append((float(msg.get("t", now)), float(msg.get("level", 1.0))))
+                continue
+            if ev == "rise":
+                self.rise = (now, bool(msg.get("on")), float(msg.get("depth", 0.5)), float(msg.get("riser", 0.5)))
+                continue
+            if ev == "kick":
                 self.pending.append((float(msg["t"]), tuple(msg.get("rgb", (255, 255, 255))),
                                      float(msg.get("level", 1.0)), bool(msg.get("strobe"))))
                 self.synced_at = now
@@ -194,14 +227,19 @@ class StageFx:
             if now >= ev[0] - SYNC_LATENCY:         # BLE is quicker than the TV: wait for its moment
                 self.pending.remove(ev)
                 if now - ev[0] < 0.25:              # not stale
-                    self.kick_env, self.kicks = 1.0, self.kicks + 1
-                    self.flash_rgb, self.flash_level = ev[1], ev[2]
-                    if ev[3]:
-                        self.strobe_at = now            # heaviest part: hard strobe with the TV
-                    fired = True
+                    fired = self.fire(now, ev[1], ev[2]) or fired
+                    if ev[3] and now - self.strobe_at > 0.15:
+                        self.strobe_at, self.strobe_rgb = now, ev[1]   # heaviest part: strobe with the TV
+        for t, level in list(self.desk_strobes):
+            if now >= t - 0.02:                     # BLE shows it within ~20 ms
+                self.desk_strobes.remove((t, level))
+                if now - t < 0.2:
+                    self.strobe_at, self.strobe_rgb = now, scale(WHITE, level)
         return fired
 
     def poll_state(self, now):
+        if now - self.live_at < 1.0:
+            return                                  # live UDP state is fresher than the file
         if now - self.read_at < 0.25:
             return
         self.read_at = now
@@ -216,6 +254,7 @@ class StageFx:
 
     def frame(self, now, dt, levels, ema_sub):
         """-> 15 (r, g, b, white_amount) targets, or None when there's no fresh stage."""
+        self.poll_sync(now)
         self.poll_state(now)
         if not (RAINBOW_PEAKS and self.fresh and self.stage):
             return None
@@ -227,9 +266,11 @@ class StageFx:
         self.poll_sync(now)
         seq = levels.get("kick_seq", 0)
         if seq != self.kick_seen:
+            # our own kick detector fires RIGHT AWAY (same moment the keyboard flashes); the
+            # director's event for the same kick then only brings its color
             self.kick_seen = seq
-            if now - self.synced_at > 3.0:          # no TV flashes: follow our own kick detector
-                self.kick_env, self.kicks = 1.0, self.kicks + 1
+            self.fire(now)
+            if now - self.synced_at > 3.0:
                 self.flash_rgb, self.flash_level = None, 1.0
         self.lag_env += (self.kick_env - self.lag_env) * min(1.0, dt * 9.0)
         sub = levels.get("sub_808", 0.0) if levels.get("active") else 0.0
@@ -286,16 +327,30 @@ class StageFx:
             w = min(1.0, self.white / 0.85)
             level = 0.04 + 0.92 * k * max(0.75, self.flash_level) + 0.06 * bass     # off -> ON on the kick
             zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
-        if now - self.strobe_at < 0.09 and self.flash_rgb is not None:
-            return [(*self.flash_rgb, 1.0)] * 15       # STROBE: the TV's flash, full, no smoothing
-        if now - self.strobe_at < 1.0:
-            dimmed = [scale(z, 0.08) for z in zones]    # ...and dark in between (with a hint of color)
+        bri = self.bri
+        if now - self.strobe_at < 0.07 and self.strobe_rgb is not None:
+            return [(*scale(self.strobe_rgb, bri), 1.0)] * 15   # STROBE with keyboard/mouse/TV, no smoothing
+        if now - self.strobe_at < 1.0 and st == "drop":
+            dimmed = [scale(z, 0.08 * bri) for z in zones]      # ...and dark in between (a hint of color)
             return [(*dimmed[i // 3], 1.0) for i in range(15)]
+        if self.rise is not None and now - self.rise[0] < 0.6 and st != "drop":
+            # build-up: on/off together with the keyboard, whiter + brighter as it climbs
+            _at, on, depth, riser = self.rise
+            if on:
+                c = lerp_color(lerp_color(mid, light, 0.5), WHITE, 0.6 * riser)
+                zones = [lerp_color(z, c, 0.5 + 0.4 * riser) for z in zones]
+                full = [tuple(min(255, int(c * 255 / max(1, max(z)))) for c in z) for z in zones]
+                zones = [scale(z, (0.55 + 0.45 * riser) * bri) for z in full]
+            else:
+                zones = [scale(z, (1.0 - depth) * 0.5 * bri) for z in zones]
+            return [(*zones[i // 3], 1.0) for i in range(15)]
         if self.flash_rgb is not None and st != "calm":
             # on each flash the strip takes on the TV's flash color (same moment, same color),
             # easing back to its own flowing colors as the flash fades
             tint = 0.65 * k
             zones = [lerp_color(z, scale(self.flash_rgb, max(z) / 255 + 0.5 * k), tint) for z in zones]
+        if bri < 0.99:
+            zones = [scale(z, bri) for z in zones]       # the desk's fade between stages, together
         return [(*zones[i // 3], 0.0) for i in range(15)]
 
 
@@ -393,6 +448,7 @@ async def run_strip_bridge():
 
                 strobe_phase = 0.0
                 last_frame_time = time.time()
+                last_data = None
 
                 short_energy = deque(maxlen=20)
                 long_energy = deque(maxlen=90)
@@ -422,6 +478,10 @@ async def run_strip_bridge():
                         except BlockingIOError:
                             break
 
+                    if latest_data is None and RAINBOW_PEAKS and stage_fx.fresh:
+                        latest_data = last_data              # stage FX: run at full FPS on our own
+                    if latest_data is not None:
+                        last_data = latest_data
                     if latest_data is not None and (now - last_sent) >= min_interval:
                         dt = min(0.1, max(0.001, now - last_frame_time))
                         last_frame_time = now
