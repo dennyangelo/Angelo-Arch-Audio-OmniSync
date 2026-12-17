@@ -374,6 +374,8 @@ class DynamicPreset(Preset):
         self.flip_due = None           # time the next kick-flip is applied
         self.pulse_until = 0.0
         self.last_pattern = 0.0
+        self.low_energy_time = -100.0
+        self.drop_hit = False
         self.drums = False
         self.gate_pushed = None        # logo/mouse multiplier state pushed to LedFx
         self.stage_started = 0.0
@@ -416,7 +418,15 @@ class DynamicPreset(Preset):
             self.drums = (now - self.last_pattern) < t["drums_hold"]
             # Breakdown / slow part: loudness dropped AND the kick pattern is gone. A short dip
             # inside a drop (reverse bass gap, fill) keeps its pattern and doesn't count.
-            quiet = beats.scene == "quiet" and (now - self.last_pattern) >= 1.2
+            quiet = beats.scene == "quiet" and (now - self.last_pattern) >= 0.8
+            # Drop hit: loud again right after a soft part/breakdown, with kicks -> no waiting for
+            # a full regular pattern or the stage hold.
+            if beats.energy < 0.5:
+                self.low_energy_time = now
+            self.drop_hit = (beats.energy >= 0.75 and now - self.low_energy_time <= 4.0
+                             and beats.recent_kicks >= 2 and beats.scene != "quiet")
+            if self.drop_hit:
+                self.last_pattern, self.drums, self.calm = now, True, False
             if self.calm:
                 if beats.kicks_regular and beats.activity >= t["leave_calm_activity"] and beats.scene != "quiet":
                     self.calm = False          # a real, full beat is back -> blinking
@@ -428,7 +438,7 @@ class DynamicPreset(Preset):
                 self.extreme = False            # scene change: no waiting out the EXTREME hold
             kicking = self.drums
             sure = beats.bpm > 0 and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE
-            fast = sure and kicking and beats.bpm >= t["enter_bpm"]
+            fast = sure and kicking and self.tempo_now * 128 >= t["enter_bpm"]
             kick_run = self.drums and beats.recent_kicks >= t["run_kicks"] and beats.activity >= t["run_activity"]
             # Absolute max: trippy rainbow first (WHITE_AFTER_TRIPPY), then it melts into white kick by
             # kick, holds there a while (WHITE_HOLD), and goes back through the trippy colors.
@@ -443,10 +453,12 @@ class DynamicPreset(Preset):
             self.white_target = 0.85 if (max_now or holding) else 0.0   # a hint of color keeps shimmering
             if beats.scene == "quiet":
                 self.extreme = False            # soft part with kicks = pulse in your color, never EXTREME
+            elif self.drop_hit and (not beats.bpm or self.tempo_now * 128 >= t["enter_bpm"]):
+                self.extreme, self.extreme_last_hot = True, now   # the drop: straight into EXTREME
             elif not self.calm and (fast or kick_run or climax_level >= 0.55):
                 self.extreme, self.extreme_last_hot = True, now
             elif self.extreme:
-                still_fast = sure and kicking and beats.bpm >= t["exit_bpm"]
+                still_fast = sure and kicking and self.tempo_now * 128 >= t["exit_bpm"]
                 still_running = (beats.recent_kicks >= t["run_exit_kicks"]
                                  and beats.activity >= t["run_exit_activity"])
                 if still_fast or still_running:
@@ -477,6 +489,8 @@ class DynamicPreset(Preset):
             if now < self.pulse_until:
                 return self.STAGE_PULSE
             return self.STAGE_CALM
+        if beats is not None and beats.scene == "quiet":
+            return self.STAGE_PULSE     # soft part with kicks: pulse in your color, not the trippy groove
         return self.STAGE_GROOVE
 
     def charge_level(self, ctx, now):
@@ -774,12 +788,26 @@ class DynamicPreset(Preset):
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
 
+    def sticky_tempo(self, bpm, now):
+        """The tempo the FX run at. Small changes follow right away; a big jump (an octave slip or
+        a wrong estimate for a moment) only counts once it held for 4 s, so the FX don't suddenly
+        get twice as slow/fast in the middle of a drop."""
+        cur = getattr(self, "_tempo_bpm", None)
+        if cur is None or abs(bpm - cur) <= 0.08 * cur:
+            self._tempo_bpm, self._tempo_jump = bpm, None
+        elif self._tempo_jump is None or abs(bpm - self._tempo_jump[0]) > 0.08 * bpm:
+            self._tempo_jump = (bpm, now)
+        elif now - self._tempo_jump[1] >= 4.0:
+            self._tempo_bpm, self._tempo_jump = bpm, None
+        return self._tempo_bpm
+
     def may_switch(self, ctx, current, wanted, now):
         beats = getattr(ctx, "beats", None)
-        if wanted == self.STAGE_DROP and beats is not None and beats.scene == "max":
+        if wanted == self.STAGE_DROP and beats is not None and (beats.scene == "max" or self.drop_hit):
+            return True
+        if self.drop_hit and wanted in (self.STAGE_GROOVE, self.STAGE_DROP):
             return True                               # the music explodes: go right away
-        if wanted == self.STAGE_CALM and beats is not None and beats.scene == "quiet" \
-                and beats.energy < beats.SCENE_QUIET - 0.12:
+        if wanted in (self.STAGE_CALM, self.STAGE_PULSE) and beats is not None and beats.scene == "quiet":
             return True                               # clearly dropped into a breakdown
         return now - self.stage_started >= self.MIN_STAGE_SECONDS.get(current, 2.5)
 
@@ -866,9 +894,14 @@ class DynamicPreset(Preset):
     def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
         beats = getattr(ctx, "beats", None)
         if beats is not None and beats.bpm:
-            # The measured BPM (last confident value) is far steadier than kick timing; the kick-based
-            # estimate only counts before the first measurement.
-            tempo_mult = beats.bpm / 128.0
+            # The measured BPM (last confident value); with a regular kick pattern the tempo of the
+            # kicks themselves wins when they disagree (the BPM estimate can slip an octave or drift
+            # in a drop, making the FX too slow or too fast).
+            bpm = beats.bpm
+            kick_bpm = beats.kick_bpm(now)
+            if beats.bpm_confidence < 0.7 and kick_bpm and abs(kick_bpm - bpm) > 0.12 * kick_bpm:
+                bpm = kick_bpm                  # unsure measurement: trust the steady kicks
+            tempo_mult = self.sticky_tempo(bpm, now) / 128.0
         self.tempo_now = tempo_mult
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         self.animate(ctx, kick_onset, now)
@@ -910,7 +943,7 @@ class DynamicPreset(Preset):
                          self.STAGE_BUILD: " (charging)",
                          self.STAGE_SYNTH: " (synth melody)"}.get(stage, "")
                 if beats is not None:
-                    extra += f" measured={beats.bpm:.0f}bpm conf={beats.bpm_confidence:.2f} scene={beats.scene} energy={beats.energy:.2f} regular={beats.kicks_regular}"
+                    extra += f" measured={beats.bpm:.0f}bpm conf={beats.bpm_confidence:.2f} used={self.tempo_now * 128:.0f} scene={beats.scene} energy={beats.energy:.2f} regular={beats.kicks_regular}"
                 ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d%s", stage, round(128 * tempo_mult),
                                 self.movement_variant, extra)
                 self.pushed_layout = (stage, self.movement_variant)

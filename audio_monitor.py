@@ -388,6 +388,29 @@ class BeatTracker:
             return any(abs(i - med * f) <= tolerance * med * f for f in (0.5, 1.0, 2.0))
         return all(fits(i) for i in intervals)
 
+    def kick_period(self):
+        """Median interval of the last few kicks (seconds), or None."""
+        kicks = list(self.kick_timestamps)[-6:]
+        if len(kicks) < 3:
+            return None
+        intervals = sorted(b - a for a, b in zip(kicks, kicks[1:]))
+        return intervals[len(intervals) // 2]
+
+    def kick_bpm(self, now):
+        """Tempo straight from a regular kick pattern, folded into 80-180 BPM (half-time kicks of a
+        150 track -> 150). Far steadier inside a drop than the autocorrelation BPM."""
+        if not self.kicks_regular:
+            return None
+        period = self.kick_period()
+        if not period:
+            return None
+        bpm = 60.0 / period
+        while bpm < 80:
+            bpm *= 2
+        while bpm > 180:
+            bpm /= 2
+        return bpm
+
     def kicks_match_bpm(self, now, tolerance=0.1):
         """Fast path: the last 3 kick intervals each match the measured beat (or half / double
         of it). With a confident tempo that's enough proof after just 4 kicks."""
@@ -422,7 +445,7 @@ class BeatTracker:
         """Scene changes from loudness relative to this song's loud parts: a breakdown / slow part
         is 'quiet' within ~0.4 s (no waiting for kicks to stop), the loudest parts are 'max'."""
         if self.levels["active"]:
-            self._rms_scene += (self.levels["rms"] - self._rms_scene) * 0.015   # ~1 s average, kicks don't pump it
+            self._rms_scene += (self.levels["rms"] - self._rms_scene) * 0.025   # ~1 s average, kicks don't pump it
         if self._rms_scene > self.loud_ref:
             self.loud_ref += (self._rms_scene - self.loud_ref) * 0.05
         else:
@@ -522,6 +545,12 @@ class BeatTracker:
         recent_kicks = sum(1 for t in valid_kicks if (now - t) <= 1.6)
         self.recent_kicks = recent_kicks
         self.kicks_regular = self.regular_kicks(now) or self.kicks_on_grid(now) or self.kicks_match_bpm(now)
+        if self.kicks_regular and self.kick_timestamps:
+            # The pattern is only 'on' while the kicks keep coming: ~2 missed kicks and it's over
+            # (the history windows above would otherwise keep it on for 4-5 s into a breakdown).
+            gap = self.kick_period() or 0.5
+            if now - self.kick_timestamps[-1] > max(0.8, 2.2 * gap):
+                self.kicks_regular = False
         if active:
             # Same intensity formula as the Govee bridge, smoothed into 'activity'.
             rel_vol = min(1.0, max(0.0, (real_rms - self.ema_rms * 0.55) / max(0.04, self.ema_rms * 0.85)))
