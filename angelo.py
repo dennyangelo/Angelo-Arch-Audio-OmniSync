@@ -10,11 +10,13 @@ Run 'angelo help' for everything. Called by fish/angelo.fish.
 
 import difflib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -36,7 +38,8 @@ BUS_SINK = "LedFx_Bus"
 BUS_MONITOR = "LedFx_Bus.monitor"
 MAC_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
-HELP_WORDS = {"help", "-h", "--help", "?", "hulp"}
+HELP_WORDS = {"help", "-h", "--help", "hulp"}
+EXPLAIN_WORDS = {"?", "explain", "uitleg", "how", "hoe"}
 COLOR_WORDS = {"colors", "color", "kleur", "kleuren", "colours", "colour"}
 OFF_WORDS = {"off", "stop", "uit"}
 NOLEDS_WORDS = {"noleds", "nolights", "noled"}
@@ -126,7 +129,7 @@ def banner():
     print(GOLD("-" * 50), flush=True)
 
 
-_HEADER = re.compile(r"^([A-Z][A-Z /+&]{2,}?)(\s*\(.*\))?\s*$")
+_HEADER = re.compile(r"^([A-Z][A-Z /+&=]{2,}?)(\s*\(.*\))?\s*$")
 _CMD = re.compile(r"^(\s{2,})(angelo\b.*?)(\s{2,})(\S.*)$")
 _CHOICE = re.compile(r"^(\s+)(\d+\))( +)(\S+)( +)(.*?)(  <- default)?$")
 _ROW = re.compile(r"^(\s{2,})([\w.:-]+)(\s{2,})(\S.*)$")
@@ -170,7 +173,174 @@ def style_line(line):
 
 
 def say(text):
+    if ACTIVE_SCREEN is not None:
+        ACTIVE_SCREEN.add(str(text))        # the startup screen shows it under the logo
+        return
     print("\n".join(style_line(line) for line in str(text).split("\n")), flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Startup / loading screen: your logo (config/angelo/logo.txt, change it as you like) with a
+# yellow shimmer running over it, the steps underneath (done = check, busy = animated dots).
+# ---------------------------------------------------------------------------
+LOGO_FILE = REPO_DIR / "config" / "angelo" / "logo.txt"
+ACTIVE_SCREEN = None
+
+
+def load_logo():
+    try:
+        lines = [line.rstrip() for line in LOGO_FILE.read_text(encoding="utf-8").split("\n")]
+    except OSError:
+        return list(BANNER)
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return lines or list(BANNER)
+
+
+def fitting_logo(rows_free=12):
+    """Your logo if it fits in the terminal, else the small dennyangelo banner, else nothing."""
+    size = shutil.get_terminal_size((100, 40))
+    for logo in (load_logo(), list(BANNER)):
+        if max((len(line) for line in logo), default=0) < size.columns and len(logo) + rows_free <= size.lines:
+            return logo
+    return []
+
+
+DARK_YELLOW = (150, 98, 0)
+HOUSE_YELLOW = (255, 200, 0)
+SHINE = (255, 244, 180)
+
+
+def shimmer_line(line, y, t, final=False):
+    """One logo line, colored per character: a soft band of light sweeping diagonally over the
+    logo, dark yellow -> your yellow -> a bright glint. Same color runs share one escape code."""
+    out, run_color, run = [], None, []
+    for x, ch in enumerate(line):
+        if ch == " ":
+            color = None
+        elif final:
+            color = HOUSE_YELLOW
+        else:
+            k = 0.5 + 0.5 * math.cos((x * 0.35 + y * 0.9 - t * 22.0) / 7.0)
+            k = round(k * 10) / 10
+            if k >= 0.95:
+                color = SHINE
+            else:
+                color = tuple(round(a + (b - a) * k) for a, b in zip(DARK_YELLOW, HOUSE_YELLOW))
+        if color != run_color and run:
+            text = "".join(run)
+            out.append(text if run_color is None else f"\033[38;2;{run_color[0]};{run_color[1]};{run_color[2]}m{text}")
+            run = []
+        run_color = color
+        run.append(ch)
+    if run:
+        text = "".join(run)
+        out.append(text if run_color is None else f"\033[38;2;{run_color[0]};{run_color[1]};{run_color[2]}m{text}")
+    return "".join(out) + "\033[0m"
+
+
+class LoadingScreen:
+    FPS = 14
+
+    def __init__(self):
+        self.logo = fitting_logo()
+        self.rows_max = max(4, shutil.get_terminal_size((100, 40)).lines - len(self.logo) - 3)
+        self.lines, self.lock = [], threading.Lock()
+        self.stop_event, self.drawn, self.t0 = threading.Event(), 0, time.monotonic()
+
+    def add(self, text):
+        with self.lock:
+            self.lines.extend(line for line in text.split("\n"))
+
+    def status_rows(self, t, final):
+        with self.lock:
+            lines = list(self.lines)
+        steps = [i for i, line in enumerate(lines) if re.match(r"^\d+\.\s", line)]
+        busy = None if final or not steps or any(l.startswith("Ready") for l in lines) else steps[-1]
+        dots = "." * (1 + int(t * 3) % 3)
+        rows = []
+        for i, line in enumerate(lines):
+            if i in steps:
+                text = line.rstrip(". ")
+                if i == busy:
+                    rows.append(f"  {GOLD('*')} {YELLOW(text)}{GOLD(dots):<3}")
+                else:
+                    rows.append(f"  {GOLD('✓')} {text}")
+            elif line.startswith("Ready"):
+                rows.append(f"  {YELLOW(line)}")
+            else:
+                rows.append(f"    {SOFT(line.strip())}" if line.strip() else "")
+        return rows[-self.rows_max:]
+
+    def draw(self, final=False):
+        t = time.monotonic() - self.t0
+        rows = [shimmer_line(line, y, t, final) for y, line in enumerate(self.logo)]
+        if self.logo:
+            rows.append(GOLD("-" * min(60, max(len(line) for line in self.logo))))
+        rows += self.status_rows(t, final)
+        out = [f"\033[{self.drawn}F"] if self.drawn else []
+        out += ["\033[2K" + row + "\n" for row in rows]
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+        self.drawn = len(rows)
+
+    def run(self):
+        while not self.stop_event.wait(1.0 / self.FPS):
+            self.draw()
+
+    def __enter__(self):
+        global ACTIVE_SCREEN
+        sys.stdout.write("\033[?25l\n")              # hide the cursor while animating
+        self.draw()
+        ACTIVE_SCREEN = self
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        global ACTIVE_SCREEN
+        self.stop_event.set()
+        self.thread.join(timeout=1.0)
+        ACTIVE_SCREEN = None
+        self.draw(final=True)
+        sys.stdout.write("\033[?25h")
+        sys.stdout.flush()
+        return False
+
+
+def wait_for_room_lights(req, settings, log_sizes, seconds=20.0):
+    """On the startup screen: wait until the Govee strip is connected over Bluetooth and the TV
+    takes the colors (they need a few seconds), so 'Ready' means everything is really on."""
+    want = []
+    if not req.noleds and not req.nogovee and settings.getboolean("govee", "enabled", fallback=True):
+        want.append(("govee", ("Connected.",), "Govee strip (Bluetooth)"))
+    if not req.noleds and not req.notv and settings.getboolean("tv", "enabled", fallback=True):
+        want.append(("fx_director", ("Ambilight follows the music", "TV unreachable", "Ambilight stays off"),
+                     "TV Ambilight"))
+    if not want:
+        return
+    say(f"6. Waiting for the {' + '.join(label for _n, _m, label in want)}...")
+    deadline = time.monotonic() + seconds
+    pending = list(want)
+    while pending and time.monotonic() < deadline:
+        for item in list(pending):
+            name, marks, label = item
+            path = log_file(name)
+            try:
+                with path.open("r", encoding="utf-8", errors="replace") as fh:
+                    fh.seek(log_sizes.get(name, 0))
+                    new = fh.read()
+            except OSError:
+                new = ""
+            hit = next((m for m in marks if m in new), None)
+            if hit:
+                pending.remove(item)
+                say(f"   {label}: {'on' if hit in ('Connected.', 'Ambilight follows the music') else 'not reachable'}")
+        time.sleep(0.2)
+    for _name, _marks, label in pending:
+        say(f"   {label}: still connecting (it joins in by itself)")
 
 
 def start_background(component, cmd, extra_env=None):
@@ -312,6 +482,7 @@ SETTINGS (saved, used by every next run)
   angelo settings <name> <value>         e.g. angelo settings bg.color white  /  bg.brightness 25%
 
 MORE
+  angelo ?                               how it works (the Bus = what the lights listen to)
   angelo colors | presets | devices | status | tv | logs [name]
   angelo ambi on|off | govee on|off     one room light on/off, the rest keeps running
   angelo fix                             keyboard/mouse dark after replugging? (automatic while running)
@@ -326,6 +497,38 @@ EXAMPLES
   angelo dynamic {first_dev} cyan speed:150%
   angelo dynamic {first_dev} yellow nogovee detect:200% opacity:70%
   angelo off"""
+
+
+def explain_text(settings):
+    return f"""angelo ?  -  how it works
+
+THE SOUND PATH
+  your music      everything you play goes into one virtual output: LedFx_Bus
+  LedFx_Bus       the BUS: this is what the visualizer listens to. It passes the sound on
+                  to your real speaker / headphones, and the lights react to what it hears
+  your device     the speaker or headphones you picked (angelo <device>)
+
+SENSITIVITY = THE BUS VOLUME
+  The easiest way to make the lights react more or less: change the volume of LedFx_Bus
+  (volume mixer / pavucontrol -> Output Devices -> LedFx_Bus).
+    louder bus      the lights react sooner and harder (quiet music still lights up)
+    softer bus      calmer, only the loud parts and real kicks light up
+  Changes what you hear too? Then set your listening volume on the speaker / headphones.
+  For the wild FX only (dynamic preset): detect:200% = sooner, detect:50% = only the hard parts.
+
+WHAT LIGHTS UP
+  keyboard        the main show: kicks, melody, the trippy rainbow + white-out on max power
+  mouse           the same effect as the keyboard, left -> right
+  Govee strip     the room: flows on the tempo, on/off on the kicks, strobes with the rest
+  TV Ambilight    the strip's continuation: the effect flows from the strip into the TV
+
+GOOD TO KNOW
+  angelo                  questions that explain every option, then start
+  angelo help             all commands and options
+  angelo settings         your defaults, the glow, TV + Govee settings
+  angelo status           what's running + recent errors
+  angelo fix              keyboard/mouse dark after replugging
+  The logo above is config/angelo/logo.txt: replace it with any ASCII art you like."""
 
 
 def presets_text():
@@ -901,7 +1104,20 @@ def configure_ledfx_virtuals(settings, req, stock):
 # Commands
 # ---------------------------------------------------------------------------
 def command_start(req, settings):
+    if ACTIVE_SCREEN is None and COLOR_OUT and sys.stdin.isatty():
+        with LoadingScreen():
+            return _command_start(req, settings, wait_lights=True)
+    return _command_start(req, settings)
+
+
+def _command_start(req, settings, wait_lights=False):
     started = time.monotonic()
+    log_sizes = {}
+    for name in ("govee", "fx_director"):
+        try:
+            log_sizes[name] = log_file(name).stat().st_size
+        except OSError:
+            log_sizes[name] = 0
     read_background(settings, req.bg)  # validate settings before touching anything
     stock = load_stock_effects()
 
@@ -978,6 +1194,14 @@ def command_start(req, settings):
             for line in tail(log_file(name), 8):
                 say(f"     {line}")
     save_last_start(req)
+    if wait_lights:
+        for name in log_sizes:            # start_background may have rotated a big log
+            try:
+                if log_file(name).stat().st_size < log_sizes[name]:
+                    log_sizes[name] = 0
+            except OSError:
+                log_sizes[name] = 0
+        wait_for_room_lights(req, settings, log_sizes)
     extras = " ".join(x for x in ["noleds" if req.noleds else "", "nogovee" if req.nogovee else "",
                                    "notv" if req.notv else "",
                                    "--bg" if req.bg else "",
@@ -1515,6 +1739,17 @@ def main(argv):
 
     if not words and sys.stdin.isatty() and sys.stdout.isatty():
         return command_wizard(devices, settings)
+    if first in EXPLAIN_WORDS:
+        logo = load_logo()          # printed once (it may scroll): only the width has to fit
+        if max((len(line) for line in logo), default=0) >= shutil.get_terminal_size((100, 40)).columns:
+            logo = list(BANNER)
+        if logo and COLOR_OUT:
+            print("\n" + "\n".join(shimmer_line(line, y, 0.0, final=True) for y, line in enumerate(logo)))
+            print(GOLD("-" * min(60, max(len(line) for line in logo))))
+        else:
+            banner()
+        say(explain_text(settings))
+        return 0
     if not words or first in HELP_WORDS:
         banner()
         say(help_text(devices, settings))
