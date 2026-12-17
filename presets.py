@@ -378,15 +378,20 @@ class DynamicPreset(Preset):
         if drop:
             # Every loud kick fills the ENTIRE device with the next color (your color + rainbow),
             # straight from LedFx's volume-beat detection, then fades before the next kick.
+            # FULL POWER STROBE: every hit (kick, snare, clap) flashes the WHOLE device white,
+            # loud kicks flash it in the next rainbow color; black in between for max contrast.
             beat_seconds = 0.468 / max(0.5, tempo_mult)
             cfg = {k: v for k, v in common.items() if k != "fix_hues"}
             cfg.update({
+                "brightness": 1.0,
+                "background_color": "#000000",
+                "background_brightness": 0.0,
                 "bass_strobe_decay_rate": self.real_strobe_decay_rate(tempo_mult, ctx.speed, 0.45),
                 "color_step": 0.125,
                 "color_shift_delay": round(beat_seconds * 0.9, 3),
                 "strobe_color": "#ffffff",
-                "strobe_width": {"keyboard": 8, "mouse": 2, "tv": 1}[role],
-                "strobe_decay_rate": 0.5,
+                "strobe_width": 1000,            # LedFx caps this at the pixel count = whole device
+                "strobe_decay_rate": 0.3,        # ~6-8 frames: a real, visible strobe flash
                 "blur": 0.0,
                 "mirror": False,
                 "gradient_roll": 0.0,
