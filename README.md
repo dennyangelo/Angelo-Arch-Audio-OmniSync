@@ -1,8 +1,42 @@
-# Arch Linux / CachyOS audio-reactive RGB & ambilight sync for Logitech, ASRock, Govee H6125 & Philips Ambilight via PipeWire, LedFx & OpenRGB.
+# Poor Man's Audio-Sync Ambilight (`arch-poormans-audiosync-ambilight`)
 
 Full Linux audio-reactive lighting & audio-routing setup. Syncs desk peripherals, room LED strip, motherboard, and TV directly to whatever audio is playing through PipeWire + LedFx, controlled with one Fish command (`angelo`).
 
-Built on Arch Linux `fish`.
+Built on Arch Linux (CachyOS, KDE Plasma 6 / Wayland, `fish`).
+
+## What `angelo` actually does
+
+Run `angelo box <color>` and everything fires up in one go:
+
+1. Connects directly to your Bluetooth speaker (`box`) or headphones (`koptelefoon`).
+2. Turns on your **Govee H6125** LED strip over **BLE** and switches it to the chosen audio-reactive color preset.
+3. Wakes your **Philips Ambilight TV** over the network using **WoL (Wake-on-LAN)** *(make sure your TV is hooked up with an ethernet cable)* and drops Ambilight straight into music-reactive mode with the full matching color palette.
+4. Syncs your **Logitech keyboard, mouse, and motherboard** via OpenRGB + LedFx.
+
+A lot of time went into tuning the animations so they stay clean, tight, and actually reactive to the music—not just random flickering. One command turns your entire room into one synced setup in whatever color you want.
+
+### Quick options & examples
+
+* **Full room sync:**
+
+  ```fish
+  angelo box yellow
+  ```
+* **Desk only (`noleds`):** Keeps the Govee strip and Ambilight TV off, only lights up your keyboard & mouse (handy when you just want audio + desk).
+
+  ```fish
+  angelo box noleds
+  ```
+* **Dark-room visibility (`--bg`):** Can't see your keys when the LEDs dip during silence? Add `--bg` to keep a subtle background color on so your keyboard never hits 0% opacity in the dark.
+
+  ```fish
+  angelo box noleds yellow --bg
+  ```
+* **Turn everything off:**
+
+  ```fish
+  angelo off
+  ```
 
 ## Hardware
 
@@ -10,7 +44,7 @@ Built on Arch Linux `fish`.
 * **Mouse:** Logitech G502 X PLUS Wireless (`g502-x-plus`, OpenRGB ID `0`, 8 pixels)
 * **Motherboard:** ASRock B650M Pro RS WiFi (`asrock-b650m-pro-rs`, OpenRGB ID `2`, 1 pixel)
 * **LED Strip:** Govee H6125 (Bluetooth LE via `bleak`)
-* **TV:** Philips Ambilight TV (JointSpace API port `1925` + DDP bridge on `4049/udp`, IPs `192.168.2.30` / `192.168.2.20`)
+* **TV:** Philips Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` + DDP bridge on `4049/udp`, IPs `192.168.2.30` / `192.168.2.20`)
 * **Audio outputs:**
   * `koptelefoon`: DT 770 Pro (Ryzen HD Audio, `10_00.6` analog stereo)
   * `box`: Bluetooth speaker (`40:C1:F6:92:40:F6`)
@@ -49,14 +83,6 @@ angelo box [noleds] [color] [--bg]
 angelo off                               # kill bridges & turn off room lights
 ```
 
-Examples:
-
-```fish
-angelo koptelefoon noleds yellow --bg    # headphones only, keyboard + mouse yellow w/ gray bg
-angelo box orange                        # BT speaker + full room sync (Govee + TV + desk)
-angelo off                               # stop everything
-```
-
 * **Modes:** `koptelefoon`, `box`, `off`
 * **Flags:**
   * `noleds` / `nolights`: desk peripherals only (Govee & TV off)
@@ -82,7 +108,7 @@ angelo off                               # stop everything
 ## Install on a fresh machine
 
 ```fish
-git clone https://github.com/dennyangelo/govee-ledfx-sync.git ~/govee-ledfx-sync
+git clone https://github.com/dennyangelo/arch-poormans-audiosync-ambilight.git ~/govee-ledfx-sync
 cd ~/govee-ledfx-sync
 chmod +x install.sh
 ./install.sh
@@ -92,7 +118,7 @@ After installing:
 
 1. Pair the Bluetooth speaker (`40:C1:F6:92:40:F6`) once if you use `angelo box`.
 2. Make sure `ledfx` is installed (`angelo` checks `PATH`, Flatpak, and `~/govee-env`).
-3. Verify the Philips TV IP (`192.168.2.30` / `192.168.2.20`) matches your local network.
+3. Make sure your Philips Ambilight TV is connected via ethernet for Wake-on-LAN, and verify the IP (`192.168.2.30` / `192.168.2.20`) matches your local network.
 
 ## Troubleshooting
 
