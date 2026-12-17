@@ -180,7 +180,7 @@ class StageFx:
             return None
         beat = 60.0 / self.bpm
         # flash fades to ~10% within ~0.3 beat (EXTREME) / ~0.55 beat (calmer stages): ease-out
-        fade = 0.3 if self.stage == "drop" else 0.55
+        fade = 0.5 if self.stage == "drop" else 0.7
         self.kick_env *= 0.1 ** (dt / (fade * beat))
         seq = levels.get("kick_seq", 0)
         if seq != self.kick_seen:
@@ -194,47 +194,45 @@ class StageFx:
 
         dark, mid, light = ACTIVE_PALETTE
         k, lag, bass = self.kick_env, self.lag_env, self.bass
-        zones = [None, None, None]
-        sharp = 0.0                                  # >= 0.35 -> sent without smoothing
+        beats_now = now / beat                       # time in beats: everything moves ON the tempo
         st = self.stage
+        zones = [None] * 5                           # 5 zones of 3 segments (left -> right)
+
+        def roll(cycle, per_beat, spread):
+            """Colors flowing smoothly over the 5 zones, `per_beat` color steps per beat."""
+            out = []
+            for z in range(5):
+                pos = (beats_now * per_beat * FX_SPEED + z * spread) % len(cycle)
+                a, b = cycle[int(pos) % len(cycle)], cycle[(int(pos) + 1) % len(cycle)]
+                out.append(lerp_color(a, b, smoothstep(pos % 1.0)))
+            return out
+
         if st == "calm":
             breath = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 7.0)
-            for z in range(3):
-                wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 5.0 - z * 1.1)
-                zones[z] = scale(lerp_color(dark, mid, 0.55 + 0.35 * wave), 0.35 + 0.2 * breath + 0.15 * bass)
+            for z in range(5):
+                wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.7)
+                zones[z] = scale(lerp_color(dark, mid, 0.55 + 0.35 * wave), 0.32 + 0.18 * breath + 0.15 * bass)
         elif st == "pulse":
-            base = scale(mid, 0.3 + 0.15 * bass)
-            zones = [lerp_color(base, light, k), lerp_color(base, mid, max(k * 0.6, lag)),
-                     lerp_color(base, mid, lag * 0.7)]
+            # every kick blooms softly from the center out (lag = the outer zones follow)
+            base = scale(mid, 0.28 + 0.15 * bass)
+            bloom = [lag * 0.6, max(k * 0.6, lag * 0.85), k, max(k * 0.6, lag * 0.85), lag * 0.6]
+            zones = [lerp_color(base, lerp_color(mid, light, 0.4), b) for b in bloom]
         elif st in ("groove", "build"):
-            # your color + white rolling over the strip, each kick lights it (whiter on the center)
-            cycle = [mid, light, WHITE, mid]
-            level = 0.3 + 0.7 * max(k, bass * 0.6)
-            for z in range(3):
-                pos = (self.roll + z / 3.0) % 1.0 * len(cycle)
-                c = lerp_color(cycle[int(pos) % 4], cycle[(int(pos) + 1) % 4], pos % 1.0)
-                zones[z] = scale(lerp_color(c, WHITE, k * (0.6 if z == 0 else 0.25)), level)
-            sharp = 0.4 if k > 0.7 else 0.0
+            # your color + white flowing over the strip, gently brighter on every kick
+            level = 0.38 + 0.45 * k + 0.17 * bass
+            zones = [scale(c, level) for c in roll([mid, light, WHITE, light, mid, dark], 1.0, 0.8)]
         elif st == "synth":
-            cycle = [(255, 0, 0), (0, 255, 0), (0, 0, 255), WHITE, mid]
-            for z in range(3):
-                pos = (self.roll * 0.5 + z / 5.0) % 1.0 * len(cycle)
-                c = lerp_color(cycle[int(pos) % 5], cycle[(int(pos) + 1) % 5], pos % 1.0)
-                zones[z] = scale(c, 0.45 + 0.3 * bass + 0.25 * k)
-        else:  # drop: EXTREME trippy blinking over the whole strip, white-out at the absolute max
-            color = RAINBOW[self.kicks % len(RAINBOW)]
-            if self.kicks % 2:
-                color = lerp_color(color, mid, 0.35)                     # your color in between
+            zones = [scale(c, 0.45 + 0.25 * bass + 0.2 * k)
+                     for c in roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), WHITE, mid], 0.5, 0.6)]
+        else:  # drop: the TRIPPY rainbow (your color between every color) rolling on the tempo,
+            # pulsing with the kicks; at the absolute max it melts into white
+            cycle = []
+            for c in RAINBOW:
+                cycle += [c, mid]
             w = min(1.0, self.white / 0.85)
-            # every kick starts trippy and eases into white as it fades (more white at the max)
-            ease = (1.0 - k) ** 0.5
-            flash = lerp_color(color, WHITE, min(1.0, w * (0.35 + 0.65 * ease)))
-            glow = scale(lerp_color(mid, WHITE, w * 0.5), 0.12 * bass)   # bass keeps a dim glow
-            # odd kicks burst from the center, even kicks slam in from the edges
-            order = (k, lag * 0.9 + k * 0.1, lag * 0.7) if self.kicks % 2 else (lag * 0.7, lag * 0.9 + k * 0.1, k)
-            zones = [lerp_color(glow, flash, min(1.0, o)) for o in order]
-            sharp = 1.0
-        return [(*zones[ZONE_OF[i]], sharp) for i in range(15)]
+            level = 0.3 + 0.55 * k + 0.15 * bass
+            zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
+        return [(*zones[i // 3], 0.0) for i in range(15)]
 
 
 def scale(c, f):
@@ -477,9 +475,10 @@ async def run_strip_bridge():
                             raw_targets = raw_targets[:num_pixels]
                             if len(raw_targets) < num_pixels:
                                 raw_targets += [raw_targets[-1]] * (num_pixels - len(raw_targets))
-                            in_fast_fx = stage_fx.stage == "drop" or stage_fx.kick_env > 0.5
-                            attack_alpha = 0.96 if in_fast_fx else 0.5
-                            decay_alpha = 0.85 if in_fast_fx else 0.25
+                            # smooth like the keyboard: quick (not instant) rise, soft fall
+                            drop = stage_fx.stage == "drop"
+                            attack_alpha = 0.6 if drop else 0.45
+                            decay_alpha = 0.3 if drop else 0.18
                         else:
                             raw_targets = []
                         for i in range(num_pixels if not raw_targets else 0):

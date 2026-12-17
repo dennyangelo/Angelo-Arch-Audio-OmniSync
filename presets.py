@@ -260,7 +260,7 @@ class Preset:
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
         # heavy part (loudest scene / white-out): STROBE: color flash -> black -> white flash
         heavy = mode == "flash" and (getattr(beats, "scene", "") == "max" or white > 0.2)
-        strobe = mode == "flash"          # every drop strobes; 'heavy' makes the off-beat flash white
+        strobe = heavy                    # only the heaviest parts strobe; other drops flash + ease out
         grid = beats.beat_grid(now) if hasattr(beats, "beat_grid") else None
         beat_len = grid[1] if grid else beat_seconds
 
@@ -274,7 +274,7 @@ class Preset:
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
             # color (light) -> on/off strobing on AND between the kicks
-            st["strobe"] = [(now + 0.11, (hue, sat, 0))]
+            st["strobe"] = [(now + 0.12, (hue, sat, 45 * dim))]      # down to a dim glow, not black
             if beat_len >= 0.36:
                 off = (hue, 0, 255 * dim) if heavy else (hue + sway, sat * 0.6, 200 * dim)
                 st["strobe"].append((now + beat_len / 2, off))
@@ -311,7 +311,7 @@ class Preset:
         glow_lo, glow_hi = {"flash": (25, 150), "kicks": (25, 175), "pulse": (45, 150)}[mode]
         glow = glow_lo + (glow_hi - glow_lo) * st["bass"]
         since = now - st.get("kick_t", -10.0)
-        level = max(glow, st.get("kick_level", 0) * math.exp(-since / 0.22))   # 2-3 soft steps down
+        level = max(glow, st.get("kick_level", 0) * math.exp(-since / 0.3))    # 3 soft steps down
         if target is not None and target[0] - tv.LATENCY - now < 0.15:
             return                    # a kick flash goes out within 0.15 s: don't make it wait
         last = st.get("last_bri", 0)
