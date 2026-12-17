@@ -171,11 +171,20 @@ class Preset:
         hue_f, sat_f, _v = colorsys.rgb_to_hsv(r, g, b)
         hue, sat = hue_f * 255, max(150, sat_f * 255)
         st["level"] += (min(1.0, beats.activity * 1.4) - st["level"]) * 0.05
+        dim = max(0.05, min(1.0, getattr(ctx, "opacity", 1.0)))    # opacity:% dims the TV too
+
+        if mode != st.get("mode"):
+            st["mode"] = mode
+            if mode == "flash":                             # the drop hits: instant white punch
+                st["flash_until"] = now + 0.15
+                tv.set(0, 0, round(255 * dim))
+                return
 
         if mode == "idle":
             if now - st.get("idle_sent", 0.0) >= 0.5:      # gentle: at most 2 updates/s
                 st["idle_sent"] = now
-                tv.set(hue, sat, round((70 + 130 * st["level"]) / 30) * 30, delta=(6, 25, 50), speed=25)
+                level = round((70 + 130 * st["level"]) / 30) * 30
+                tv.set(hue, sat, level * dim, delta=(6, 25, round(50 * dim)), speed=25)
             return
 
         fire = False
@@ -193,16 +202,16 @@ class Preset:
 
         if mode == "kicks":
             if flashing:
-                tv.set(hue, sat * 0.55, 255)                 # brighter + whiter: your color, punched
+                tv.set(hue, sat * 0.55, 255 * dim)           # brighter + whiter: your color, punched
             else:
-                tv.set(hue, sat, 110, delta=(4, 15, 30), speed=40)
+                tv.set(hue, sat, 110 * dim, delta=(4, 15, round(30 * dim)), speed=40)
             return
         # flash: a new full-power color every half beat: your color, rainbow, your color, white, ...
         # (one request per change: this TV can't take more than ~6 changes/s reliably)
         cycle = [(hue, sat), ((hue + 85) % 256, 255), (hue, sat), (0, 0), (hue, sat), ((hue + 170) % 256, 255)]
         c_hue, c_sat = cycle[st["index"] % len(cycle)]
         white = getattr(self, "white", 0.0)                 # absolute max: colors wash out to white
-        tv.set(c_hue, c_sat * (1.0 - 0.85 * white), 255)
+        tv.set(c_hue, c_sat * (1.0 - 0.85 * white), 255 * dim)
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +346,11 @@ class DynamicPreset(Preset):
     # Into calm: dim and slowly glow up; into EXTREME: no fade, full power on the kick.
     FADE_IN = {"calm": (0.6, 2.2), "groove": (0.8, 0.9), "build": (0.9, 0.6), "drop": (1.0, 0.0),
                "synth": (0.7, 1.4), "pulse": (0.85, 1.0)}
-    WHITE_BACKGROUND = 0.35        # at the absolute max the whole keyboard glows white under the flashes
+    WHITE_BACKGROUND = 0.0         # never a static white: the white only comes WITH the kicks
+    WHITE_AFTER_TRIPPY = 6.0       # absolute max: first this long trippy rainbow, then white
+    WHITE_HOLD = 8.0               # once white, stay white at least this long
+    WHITE_COOLDOWN = 15.0          # after a white phase: back to the trippy colors for at least this long
+    WHITE_STEP = 0.1               # white builds up / goes away per kick (~8 kicks)
     FLIP_ON_KICK = 0.45            # beat fraction after a kick: the next kick comes from the other side
 
     def __init__(self):
@@ -366,6 +379,9 @@ class DynamicPreset(Preset):
         self.stage_started = 0.0
         self.white = 0.0               # 0..1: how far EXTREME has gone into white (absolute max)
         self.white_target = 0.0
+        self.extreme_since = None
+        self.white_reached = 0.0
+        self.white_cooldown_until = 0.0
         self.white_pushed = 0.0
 
     # --- helpers --------------------------------------------------------
@@ -414,7 +430,17 @@ class DynamicPreset(Preset):
             sure = beats.bpm > 0 and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE
             fast = sure and kicking and beats.bpm >= t["enter_bpm"]
             kick_run = self.drums and beats.recent_kicks >= t["run_kicks"] and beats.activity >= t["run_activity"]
-            self.white_target = 0.85 if self.extreme and beats.scene == "max" else 0.0   # a hint of color keeps shimmering
+            # Absolute max: trippy rainbow first (WHITE_AFTER_TRIPPY), then it melts into white kick by
+            # kick, holds there a while (WHITE_HOLD), and goes back through the trippy colors.
+            if not self.extreme:
+                self.extreme_since = None
+            elif self.extreme_since is None:
+                self.extreme_since = now
+            max_now = (self.extreme and beats.scene == "max"
+                       and now - self.extreme_since >= self.WHITE_AFTER_TRIPPY
+                       and now >= self.white_cooldown_until)
+            holding = self.extreme and self.white >= 0.75 and now - self.white_reached < self.WHITE_HOLD
+            self.white_target = 0.85 if (max_now or holding) else 0.0   # a hint of color keeps shimmering
             if beats.scene == "quiet":
                 self.extreme = False            # soft part with kicks = pulse in your color, never EXTREME
             elif not self.calm and (fast or kick_run or climax_level >= 0.55):
@@ -580,15 +606,19 @@ class DynamicPreset(Preset):
 
     @staticmethod
     def whiten(gradient, amount):
-        """Blend every color stop of a gradient towards white by `amount` (0..1)."""
+        """Blend the color stops of a gradient towards white, key by key: the stops at the center of
+        the bar (where the mirrored kick starts) go white first, the edges follow as `amount` (0..1)
+        grows. At amount ~0.85 everything is white with a hint of color."""
         if amount <= 0.01:
             return gradient
         def mix(match):
-            h = match.group(1)
+            h, pos = match.group(1), float(match.group(2))
+            edge = abs(pos - 50.0) / 50.0                       # 0 = center key, 1 = outer key
+            local = max(0.0, min(0.92, amount * 1.6 - edge * 0.6))
             r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
-            r, g, b = (round(c + (255 - c) * amount) for c in (r, g, b))
-            return f"#{r:02x}{g:02x}{b:02x}"
-        return re.sub(r"#([0-9a-fA-F]{6})", mix, gradient)
+            r, g, b = (round(c + (255 - c) * local) for c in (r, g, b))
+            return f"#{r:02x}{g:02x}{b:02x} {match.group(2)}%"
+        return re.sub(r"#([0-9a-fA-F]{6}) ([0-9.]+)%", mix, gradient)
 
     def extreme_gradient(self, ctx):
         """Rainbow with your color between every color, and an R+G+B->white burst every few
@@ -758,9 +788,18 @@ class DynamicPreset(Preset):
             if progress >= 1.0:
                 self.fade = None
         # Absolute max: EXTREME melts into white (in place: gradient + background brightness).
-        self.white += (self.white_target - self.white) * 0.03
+        # Step per KICK, so the white builds up with the beat (and without kicks it doesn't move).
+        if kick_onset and self.white != self.white_target:
+            step = self.WHITE_STEP if self.white_target > self.white else -self.WHITE_STEP
+            self.white = min(self.white_target, self.white + step) if step > 0 else max(self.white_target, self.white + step)
+            if self.white >= 0.75 and self.white_pushed < 0.75:
+                self.white_reached = now
+            if step < 0 and self.white < 0.75 <= self.white_pushed:
+                self.white_cooldown_until = now + self.WHITE_COOLDOWN
+        if self.stage != self.STAGE_DROP and self.white > 0:
+            self.white = 0.0                    # left the drop: next drop starts trippy again
         settle = self.white_target == 0.0 and self.white < 0.02 and self.white_pushed > 0.0
-        if self.stage == self.STAGE_DROP and (abs(self.white - self.white_pushed) >= 0.12 or settle):
+        if self.stage == self.STAGE_DROP and (abs(self.white - self.white_pushed) >= 0.08 or settle):
             if self.white < 0.02:
                 self.white = 0.0
             for vid in self.driven_virtuals(ctx):
@@ -816,7 +855,14 @@ class DynamicPreset(Preset):
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         self.animate(ctx, kick_onset, now)
         quiet = getattr(ctx, "beats", None) is not None and ctx.beats.scene == "quiet"
-        tv_mode = "flash" if self.extreme else ("kicks" if self.drums and not self.calm and not quiet else "idle")
+        # The TV follows the stage the keyboard SHOWS (incl. its minimum hold), so both switch together.
+        shown = self.stage
+        if shown == self.STAGE_DROP:
+            tv_mode = "flash"
+        elif shown in (self.STAGE_GROOVE, self.STAGE_BUILD, self.STAGE_PULSE) or (shown == self.STAGE_SYNTH and self.drums):
+            tv_mode = "kicks" if not quiet or shown == self.STAGE_PULSE else "idle"
+        else:
+            tv_mode = "idle"
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         pushed_stage, pushed_variant = self.pushed_layout
 
