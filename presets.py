@@ -608,13 +608,18 @@ class DynamicPreset(Preset):
     def whiten(gradient, amount):
         """Blend the color stops of a gradient towards white, key by key: the stops at the center of
         the bar (where the mirrored kick starts) go white first, the edges follow as `amount` (0..1)
-        grows. At amount ~0.85 everything is white with a hint of color."""
+        grows. Every other stop keeps most of its color, so the rolling trippy colors keep moving
+        THROUGH the white (never a flat, static white keyboard)."""
         if amount <= 0.01:
             return gradient
+        index = [0]
         def mix(match):
             h, pos = match.group(1), float(match.group(2))
             edge = abs(pos - 50.0) / 50.0                       # 0 = center key, 1 = outer key
-            local = max(0.0, min(0.92, amount * 1.6 - edge * 0.6))
+            local = max(0.0, min(0.95, amount * 1.6 - edge * 0.6))
+            if index[0] % 2:
+                local *= 0.3                                    # color stripe rolling through the white
+            index[0] += 1
             r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
             r, g, b = (round(c + (255 - c) * local) for c in (r, g, b))
             return f"#{r:02x}{g:02x}{b:02x} {match.group(2)}%"
@@ -647,13 +652,23 @@ class DynamicPreset(Preset):
             "background_color": "#ffffff",       # brightness 0 = black; rises to a white glow at max
             "background_brightness": round(self.WHITE_BACKGROUND * self.white, 2),
             "frequency_range": "Beat",       # the kick band (< 100 Hz): vocals/bass lines don't light it
-            "multiplier": 1.0,
+            "multiplier": self.extreme_multiplier(),
             "mirror": mirror,
             "flip": flip,
             "blur": {"keyboard": 0.4, "tv": 0.8}[role],
-            "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22),
+            "decay": self.extreme_decay(ctx, tempo_mult),
         })
         return "blade_power_plus", cfg
+
+    def extreme_decay(self, ctx, tempo_mult=None):
+        """Flash length in EXTREME; in the white-out shorter, so every kick blinks on and off."""
+        tempo = self.tempo_now if tempo_mult is None else tempo_mult
+        return self.flash_decay(tempo, ctx.speed, 0.22 - 0.1 * min(1.0, self.white / 0.85))
+
+    def extreme_multiplier(self):
+        """In the white-out the bar needs a real kick to fill the keyboard: a long, distorted
+        hardstyle bass below 100 Hz doesn't keep it full (= a static white keyboard)."""
+        return round(1.0 - 0.3 * min(1.0, self.white / 0.85), 2)
 
     def kick_flash(self, ctx, role, common, tempo_mult, drop):
         """G logo + top LEDs and the mouse: the same flash at the same moment, on the KICK band
@@ -805,6 +820,9 @@ class DynamicPreset(Preset):
             for vid in self.driven_virtuals(ctx):
                 role = self.role(ctx, vid)
                 patch = {"gradient": self.whiten(self.extreme_gradient(ctx), self.white)}
+                if role in ("keyboard", "tv"):
+                    patch["decay"] = self.extreme_decay(ctx)
+                    patch["multiplier"] = self.extreme_multiplier()
                 if role in ("keyboard", "tv"):
                     patch["background_brightness"] = round(self.WHITE_BACKGROUND * self.white, 2)
                 ctx.push(vid, "blade_power_plus", patch)
