@@ -252,7 +252,37 @@ class StageFx:
         except (OSError, ValueError):
             self.fresh = False
 
+    INSTANT = ("strobe", "strobe_dark", "rise")     # hits: no crossfade INTO these
+
     def frame(self, now, dt, levels, ema_sub):
+        """Stage FX + clean transitions: a stage change (calm <-> groove <-> rainbow) crossfades
+        over ~0.8 s, coming out of a strobe / build-up eases back over ~0.4 s; hits stay instant."""
+        self._kind = "normal"
+        out = self._render(now, dt, levels, ema_sub)
+        if out is None:
+            return None
+        key = (self.stage, self._kind)
+        prev = getattr(self, "_key", None)
+        if prev is not None and key != prev and getattr(self, "_last_out", None) is not None:
+            if self._kind in self.INSTANT and not (prev[1] == "strobe_dark" and self._kind == "rise"):
+                self._xfade = None
+            elif prev[1] == "strobe" and self._kind == "strobe_dark":
+                self._xfade = None
+            else:
+                self._xfade = (now, [o[:3] for o in self._last_out], 0.4 if prev[1] in self.INSTANT else 0.8)
+        self._key = key
+        xf = getattr(self, "_xfade", None)
+        if xf is not None:
+            p = (now - xf[0]) / xf[2]
+            if p >= 1.0:
+                self._xfade = None
+            else:
+                k = smoothstep(max(0.0, p))
+                out = [(*lerp_color(a, o[:3], k), o[3] if k > 0.5 else 0.0) for a, o in zip(xf[1], out)]
+        self._last_out = out
+        return out
+
+    def _render(self, now, dt, levels, ema_sub):
         """-> 15 (r, g, b, white_amount) targets, or None when there's no fresh stage."""
         self.poll_sync(now)
         self.poll_state(now)
@@ -329,12 +359,15 @@ class StageFx:
             zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
         bri = self.bri
         if now - self.strobe_at < 0.07 and self.strobe_rgb is not None:
+            self._kind = "strobe"
             return [(*scale(self.strobe_rgb, bri), 1.0)] * 15   # STROBE with keyboard/mouse/TV, no smoothing
         if now - self.strobe_at < 1.0 and st == "drop":
+            self._kind = "strobe_dark"
             dimmed = [scale(z, 0.08 * bri) for z in zones]      # ...and dark in between (a hint of color)
             return [(*dimmed[i // 3], 1.0) for i in range(15)]
         if self.rise is not None and now - self.rise[0] < 0.6 and st != "drop":
             # build-up: on/off together with the keyboard, whiter + brighter as it climbs
+            self._kind = "rise"
             _at, on, depth, riser = self.rise
             if on:
                 c = lerp_color(lerp_color(mid, light, 0.5), WHITE, 0.6 * riser)

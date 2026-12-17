@@ -627,12 +627,25 @@ class DynamicPreset(Preset):
             quiet = beats.scene == "quiet" and (now - self.last_pattern) >= 0.8
             # Drop hit: loud again right after a soft part/breakdown, with kicks -> no waiting for
             # a full regular pattern or the stage hold.
+            # FAST loudness (~0.15 s) for the drop: the scene loudness averages ~1 s, which made
+            # every drop late. Relative to the song's loud part, only while music really plays.
+            lv = getattr(beats, "levels", None) or {}
+            rms_now = lv.get("rms", 0.0) if lv.get("active", True) else 0.0
+            self.fast_rms = getattr(self, "fast_rms", 0.0) + (rms_now - getattr(self, "fast_rms", 0.0)) * 0.2
+            fast_e = min(1.0, self.fast_rms / max(0.005, getattr(beats, "loud_ref", 0.005)))
+            self.fast_energy = fast_e
             if beats.energy < 0.5:
                 self.low_energy_time = now
             # ... or loud with kicks right after a build-up (riser) toward it
-            self.drop_hit = ((beats.energy >= 0.75 and now - self.low_energy_time <= 4.0
-                              or beats.energy >= 0.68 and now - self.riser_seen <= 3.0 and self.riser >= 0.0)
-                             and beats.recent_kicks >= 2 and beats.scene != "quiet")
+            after_riser = now - self.riser_seen <= 3.0
+            loud_now = max(beats.energy, fast_e)
+            playing = self.fast_rms >= 0.004
+            self.drop_hit = (playing
+                             and (loud_now >= 0.78 and now - self.low_energy_time <= 4.0
+                                  or loud_now >= 0.7 and after_riser)
+                             # after a build-up ONE kick is enough: the drop's first kick = the drop
+                             and beats.recent_kicks >= (1 if after_riser or fast_e >= 0.9 else 2)
+                             and not (beats.scene == "quiet" and fast_e < 0.7))
             if self.drop_hit:
                 self.last_pattern, self.drums, self.calm = now, True, False
             if self.calm:
@@ -661,7 +674,8 @@ class DynamicPreset(Preset):
             self.white_target = 0.85 if (max_now or holding) else 0.0   # a hint of color keeps shimmering
             if beats.scene == "quiet":
                 self.extreme = False            # soft part with kicks = pulse in your color, never EXTREME
-            elif self.drop_hit and (not beats.bpm or self.tempo_now * 128 >= t["enter_bpm"]):
+            elif self.drop_hit and (not beats.bpm or self.tempo_now * 128 >= t["enter_bpm"]
+                                    or after_riser or fast_e >= 0.85):
                 self.extreme, self.extreme_last_hot = True, now   # the drop: straight into EXTREME
             elif not self.calm and ((fast or kick_run or climax_level >= 0.55) and beats.energy >= t["extreme_energy"]
                                     or (beats.scene == "max" and self.drums)):
@@ -1414,11 +1428,24 @@ class DynamicPreset(Preset):
         self.riser_since, self.riser, self.rise_start, self.riser_fall = None, 0.0, None, None
         targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in ("keyboard", "mouse")]
         if targets:
-            self.strobe_patch(ctx, targets, time.monotonic(), {"brightness": 1.0})
+            t0 = time.monotonic()
+            if self.extreme:
+                self.strobe_patch(ctx, targets, t0, {"brightness": 1.0})     # into the drop: full now
+            else:
+                for i, b in enumerate((0.55, 0.7, 0.85, 1.0)):              # back to normal: eased
+                    self.strobe_patch(ctx, targets, t0 + 0.12 * i, {"brightness": b})
+
+    def riser_beat(self):
+        """(anchor time, beat length): the kick grid of the music (last seen within 12 s) so the
+        build-up strobe lands ON the beats and its subdivisions; else the tempo from riser start."""
+        grid = getattr(self, "last_grid", None)
+        if grid is not None and time.time() - grid[2] < 12.0:
+            return grid[0], grid[1]
+        return getattr(self, "riser_anchor", 0.0), 0.468 / max(0.5, self.tempo_now)
 
     def riser_toggle_len(self):
         """Length of one on- or off-half of the accelerating strobe (seconds)."""
-        beat = 0.468 / max(0.5, self.tempo_now)
+        beat = self.riser_beat()[1]
         sub = 1 if self.riser < 0.35 else (2 if self.riser < 0.7 else 4)
         return beat / sub / 2, sub
 
@@ -1426,10 +1453,11 @@ class DynamicPreset(Preset):
         """Toggle index at time t on the riser grid (re-anchored when it speeds up)."""
         length, sub = self.riser_toggle_len()
         if sub != getattr(self, "riser_sub", 0):
-            # speed-up: start the faster grid at the next boundary of the old one (no skipped beat)
             self.riser_epoch = getattr(self, "riser_epoch", 0) + 1
-            self.riser_anchor, self.riser_sub = t, sub
-        return self.riser_epoch, int((t - self.riser_anchor) // max(0.05, length))
+            self.riser_sub = sub
+        # the grid's beats stay the anchor: a faster subdivision still starts ON a beat
+        anchor = self.riser_beat()[0]
+        return self.riser_epoch, int((t - anchor) // max(0.05, length))
 
     def desk_riser(self, ctx, now):
         if self.riser_since is None:
@@ -1484,6 +1512,10 @@ class DynamicPreset(Preset):
                 bpm = kick_bpm                  # unsure measurement: trust the steady kicks
             tempo_mult = self.sticky_tempo(bpm, now) / 128.0
         self.tempo_now = tempo_mult
+        if beats is not None and hasattr(beats, "beat_grid"):
+            grid = beats.beat_grid(now)
+            if grid is not None:
+                self.last_grid = (grid[0], grid[1], now)
         self.update_riser(ctx, now)
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         self.animate(ctx, kick_onset, now)
