@@ -627,8 +627,8 @@ class DynamicPreset(Preset):
             "background_brightness": self.CALM_BASE,
             "frequency_range": "Beat",
             "mirror": True,
-            "multiplier": {"keyboard": 0.8}.get(role, self.gate_level()),
-            "blur": {"keyboard": 1.5, "tv": 1.0}.get(role, 0.0),
+            "multiplier": {"keyboard": 0.8}.get(role, self.gate_for(role)),
+            "blur": {"keyboard": 1.5, "tv": 1.0, "mouse": 1.5}.get(role, 0.0),
             "decay": self.flash_decay(tempo_mult, ctx.speed, 0.4),
             "fix_hues": True,
         })
@@ -752,14 +752,29 @@ class DynamicPreset(Preset):
             "gradient_roll": 0 if drop else self.rainbow_roll(ctx),   # keep white at the start of the bar
         })
         if role == "mouse":
-            cfg["background_color"], cfg["background_brightness"] = ("#ffffff", 0.0) if drop else \
-                (common["background_color"], common["background_brightness"])
+            cfg.update({
+                "multiplier": self.gate_for("mouse"),
+                "flip": False,                    # always blooms from the center: calm, no side jumps
+                "blur": 1.5,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.4 if drop else 0.45),
+                "background_color": ctx.hex_mid,
+                "background_brightness": self.MOUSE_BASE if drop else max(self.MOUSE_BASE, common["background_brightness"] * 0.5),
+            })
         return "blade_power_plus", cfg
 
     def gate_level(self):
         """Logo/top LEDs + mouse only flash while a real kick pattern is going; otherwise they
-        just show the soft base (no blinking on piano / vocals / bass notes)."""
-        return 1.0 if self.drums or self.extreme else 0.0
+        just show the soft base (no blinking on piano / vocals / bass notes). Eased in/out over
+        ~0.7 s (see animate) instead of switching hard."""
+        return round(getattr(self, "gate_now", 1.0 if self.drums or self.extreme else 0.0), 2)
+
+    # Mouse (8 LEDs): only a real kick PEAK fills it (a held bass note doesn't keep it lit), a soft
+    # spatial blur and a longer eased fade, on a dim base of your color: smooth instead of on/off.
+    MOUSE_GAIN = 0.7
+    MOUSE_BASE = 0.1
+
+    def gate_for(self, role):
+        return round(self.gate_level() * (self.MOUSE_GAIN if role == "mouse" else 1.0), 2)
 
     def desk_effect(self, ctx, vid, stage, tempo_mult):
         role = self.role(ctx, vid)
@@ -904,7 +919,7 @@ class DynamicPreset(Preset):
         the keyboard too in EXTREME -> burst from the center, then slam in from the edges, ..."""
         if stage == self.STAGE_CALM:
             return []
-        targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in ("logo", "mouse")]
+        targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) == "logo"]   # mouse: no flips (smoother)
         if stage == self.STAGE_DROP:
             targets += [v for v in self.driven_virtuals(ctx) if self.role(ctx, v) in ("keyboard", "tv")]
         return targets
@@ -955,11 +970,17 @@ class DynamicPreset(Preset):
                     patch["background_brightness"] = round(self.WHITE_BACKGROUND * self.white, 2)
                 ctx.push(vid, "blade_power_plus", patch)
             self.white_pushed = self.white
+        target = 1.0 if self.drums or self.extreme else 0.0
+        current = getattr(self, "gate_now", target)
+        self.gate_now = min(target, current + 0.05) if target > current else max(target, current - 0.04)
         gate = self.gate_level()
-        if gate != self.gate_pushed and self.stage != self.STAGE_CALM:
+        changed = self.gate_pushed is None or (gate != self.gate_pushed
+                                               and (abs(gate - self.gate_pushed) >= 0.2 or gate == target))
+        if changed and self.stage != self.STAGE_CALM:
             for vid in ctx.desk_virtuals:
-                if self.role(ctx, vid) in ("logo", "mouse"):
-                    ctx.push(vid, "blade_power_plus", {"multiplier": gate})
+                role = self.role(ctx, vid)
+                if role in ("logo", "mouse"):
+                    ctx.push(vid, "blade_power_plus", {"multiplier": self.gate_for(role)})
             self.gate_pushed = gate
         if kick_onset and self.drums:
             # flip once this flash has faded, so the NEXT kick comes from the other side
