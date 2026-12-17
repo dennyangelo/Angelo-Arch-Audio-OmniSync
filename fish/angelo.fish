@@ -1,11 +1,12 @@
 function angelo --description 'Bedien audio & LedFx sync (koptelefoon | box | off | nolights | noleds | <kleur>)'
 set mode ""
 set noleds false
+    set bg_flag ""
 set color_arg "--color=purple"
 set valid_colors rood red oranje orange geel yellow groen green cyaan cyan blauw blue paars purple roze pink
 
 for arg in $argv
-set low (string lower $arg)
+set low (string lower -- $arg)
 if test "$low" = "koptelefoon" -o "$low" = "box" -o "$low" = "off"
 set mode $low
 else if test "$low" = "noleds" -o "$low" = "nolights"
