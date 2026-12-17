@@ -171,8 +171,8 @@ class DefaultPreset(Preset):
 # ---------------------------------------------------------------------------
 class DynamicPreset(Preset):
     name = "dynamic"
-    description = ("Super fast tempo-locked blinking (Trippy Visualizer) in your color; "
-                   "switches movement/effect on build-ups and drops")
+    description = ("Super fast RGB rainbow blinking (Trippy Visualizer) on the peaks, your color underneath; "
+                   "tempo-locked, switches movement/effect on build-ups and drops")
 
     MIN_SECONDS_BETWEEN_PUSHES = 0.9
     MIN_SECONDS_BETWEEN_RETUNES = 2.0
@@ -219,11 +219,22 @@ class DynamicPreset(Preset):
         step = max(0, min(len(self.STROBE_STEPS) - 1, step + extra_steps))
         return self.STROBE_STEPS[step]
 
+    # Trippy Visualizer rainbow: the peaks blink through these instead of plain white.
+    RAINBOW = ["#ff0000", "#ff7800", "#ffc800", "#00ff00", "#00c78c", "#0000ff", "#800080", "#ff00b2"]
+
     def gradient(self, ctx):
+        """Your color in the quiet part, fast RGB rainbow where it used to go white.
+        With gradient_roll at max the rainbow cycles every frame -> fast RGB blinking."""
         dark, mid = ctx.hex_dark, ctx.hex_mid
-        if self.movement_variant % 2 == 0:
-            return f"linear-gradient(90deg, {dark} 0%, {mid} 40%, {mid} 70%, #ffffff 100%)"
-        return f"linear-gradient(90deg, {mid} 0%, #ffffff 30%, {dark} 60%, {mid} 100%)"
+        rainbow = self.RAINBOW if self.movement_variant % 2 == 0 else self.RAINBOW[::-1]
+        start, end = 45, 100
+        step = (end - start) / (len(rainbow) - 1)
+        peaks = ", ".join(f"{c} {round(start + i * step)}%" for i, c in enumerate(rainbow))
+        return f"linear-gradient(90deg, {dark} 0%, {mid} 30%, {peaks})"
+
+    def rainbow_roll(self, ctx):
+        """Max roll (10) = the Trippy Visualizer speed; --speed below 1 slows it down."""
+        return clamp_roll(10.0 * min(1.0, ctx.speed))
 
     def background(self, ctx, vid):
         # Keyboard: always the [background] glow (off_color without --bg), like the default preset.
@@ -252,7 +263,7 @@ class DynamicPreset(Preset):
                 "strobe_pattern": "****",
                 "blur": 1.0 if keyboard else 3.0,
                 "mirror": keyboard,
-                "gradient_roll": clamp_roll(4.0 * tempo_mult * ctx.speed),
+                "gradient_roll": self.rainbow_roll(ctx),
             })
             cfg.pop("fix_hues", None)
             return "strobe", cfg
@@ -265,7 +276,7 @@ class DynamicPreset(Preset):
                 "multiplier": 0.75 if stage == self.STAGE_BUILD else 0.57,
                 "blur": 2.3,
                 "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if stage == self.STAGE_BUILD else 0.35),
-                "gradient_roll": clamp_roll((3.0 if stage == self.STAGE_GROOVE else 6.0) * tempo_mult * ctx.speed),
+                "gradient_roll": self.rainbow_roll(ctx),
             })
         else:
             cfg.update({
@@ -274,7 +285,7 @@ class DynamicPreset(Preset):
                 "multiplier": 1.0,
                 "blur": 10.0,
                 "decay": self.flash_decay(tempo_mult, ctx.speed, 0.18 if stage == self.STAGE_BUILD else 0.25),
-                "gradient_roll": clamp_roll(10.0 * min(1.0, tempo_mult * ctx.speed)),
+                "gradient_roll": self.rainbow_roll(ctx),
             })
         return "blade_power_plus", cfg
 
