@@ -1,8 +1,8 @@
-# Poor Man's Audio-Sync Ambilight (`arch-poormans-audiosync-ambilight`)
+# Arch Linux / CachyOS music-reactive ambilight & RGB sync for Logitech, ASRock, Govee H6125 & Philips Ambilight via PipeWire, LedFx & OpenRGB. (`arch-poormans-audiosync-ambilight`)
 
 Full Linux audio-reactive lighting & audio-routing setup. Syncs desk peripherals, room LED strip, motherboard, and TV directly to whatever audio is playing through PipeWire + LedFx, controlled with one Fish command (`angelo`).
 
-Built on Arch Linux (CachyOS, KDE Plasma 6 / Wayland, `fish`).
+Built on Arch Linux (CachyOS), `fish`).
 
 ## What `angelo` actually does
 
