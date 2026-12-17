@@ -12,11 +12,13 @@ Log: ~/.cache/angelo/logs/govee.log
 
 import asyncio
 import colorsys
+import json
 import math
 import socket
 import sys
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 
 from bleak import BleakClient
 
@@ -133,6 +135,113 @@ def map_pixel_to_strip_color(r, g, b, kick_env, sub_glow, climax_level, dim_scal
 
     return base_col[0], base_col[1], base_col[2], white_amount
 
+# ---------------------------------------------------------------------------
+# dynamic preset: the same stages as keyboard/mouse/TV (fx_director writes fx_state.json).
+# The H6125 has 15 segments, but one BLE packet sets ONE color on a mask of segments and only
+# ~3 packets fit in a frame: every look below uses at most 3 colors at a time (center, middle,
+# edges), so a full strip change still goes out in one frame.
+# ---------------------------------------------------------------------------
+FX_STATE_FILE = Path.home() / ".cache" / "angelo" / "fx_state.json"
+ZONE_OF = [2, 2, 2, 1, 1, 1, 0, 0, 0, 1, 1, 1, 2, 2, 2]     # 0 = center, 1 = middle, 2 = edges
+WHITE = (255, 255, 255)
+
+
+class StageFx:
+    """Renders the dynamic preset's current stage on the strip. Kicks come from the shared kick
+    detector (AudioLevelMonitor kick_seq), the bass glow from the sub band."""
+
+    def __init__(self):
+        self.stage, self.white, self.bpm, self.fresh = None, 0.0, 128.0, False
+        self.read_at = 0.0
+        self.kick_seen = 0
+        self.kick_env = 0.0          # 1 on a kick, eases out
+        self.lag_env = 0.0           # the same, a moment later (for 'blooming' outward)
+        self.kicks = 0
+        self.bass = 0.0
+        self.roll = 0.0
+
+    def poll_state(self, now):
+        if now - self.read_at < 0.25:
+            return
+        self.read_at = now
+        try:
+            data = json.loads(FX_STATE_FILE.read_text(encoding="utf-8"))
+            self.fresh = now - float(data.get("t", 0)) < 2.0
+            self.stage = data.get("stage")
+            self.white = float(data.get("white", 0.0))
+            self.bpm = max(60.0, min(200.0, float(data.get("bpm", 128.0))))
+        except (OSError, ValueError):
+            self.fresh = False
+
+    def frame(self, now, dt, levels, ema_sub):
+        """-> 15 (r, g, b, white_amount) targets, or None when there's no fresh stage."""
+        self.poll_state(now)
+        if not (RAINBOW_PEAKS and self.fresh and self.stage):
+            return None
+        beat = 60.0 / self.bpm
+        # flash fades to ~10% within ~0.3 beat (EXTREME) / ~0.55 beat (calmer stages): ease-out
+        fade = 0.3 if self.stage == "drop" else 0.55
+        self.kick_env *= 0.1 ** (dt / (fade * beat))
+        seq = levels.get("kick_seq", 0)
+        if seq != self.kick_seen:
+            self.kick_seen = seq
+            self.kick_env, self.kicks = 1.0, self.kicks + 1
+        self.lag_env += (self.kick_env - self.lag_env) * min(1.0, dt * 9.0)
+        sub = levels.get("sub_808", 0.0) if levels.get("active") else 0.0
+        target_bass = min(1.0, max(0.0, (sub - ema_sub * 0.6) / max(0.06, ema_sub * 1.2)))
+        self.bass += (target_bass - self.bass) * min(1.0, dt * 8.0)
+        self.roll = (self.roll + dt / beat * 0.25 * FX_SPEED) % 1.0       # 1 roll per 4 beats
+
+        dark, mid, light = ACTIVE_PALETTE
+        k, lag, bass = self.kick_env, self.lag_env, self.bass
+        zones = [None, None, None]
+        sharp = 0.0                                  # >= 0.35 -> sent without smoothing
+        st = self.stage
+        if st == "calm":
+            breath = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 7.0)
+            for z in range(3):
+                wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 5.0 - z * 1.1)
+                zones[z] = scale(lerp_color(dark, mid, 0.55 + 0.35 * wave), 0.35 + 0.2 * breath + 0.15 * bass)
+        elif st == "pulse":
+            base = scale(mid, 0.3 + 0.15 * bass)
+            zones = [lerp_color(base, light, k), lerp_color(base, mid, max(k * 0.6, lag)),
+                     lerp_color(base, mid, lag * 0.7)]
+        elif st in ("groove", "build"):
+            # your color + white rolling over the strip, each kick lights it (whiter on the center)
+            cycle = [mid, light, WHITE, mid]
+            level = 0.3 + 0.7 * max(k, bass * 0.6)
+            for z in range(3):
+                pos = (self.roll + z / 3.0) % 1.0 * len(cycle)
+                c = lerp_color(cycle[int(pos) % 4], cycle[(int(pos) + 1) % 4], pos % 1.0)
+                zones[z] = scale(lerp_color(c, WHITE, k * (0.6 if z == 0 else 0.25)), level)
+            sharp = 0.4 if k > 0.7 else 0.0
+        elif st == "synth":
+            cycle = [(255, 0, 0), (0, 255, 0), (0, 0, 255), WHITE, mid]
+            for z in range(3):
+                pos = (self.roll * 0.5 + z / 5.0) % 1.0 * len(cycle)
+                c = lerp_color(cycle[int(pos) % 5], cycle[(int(pos) + 1) % 5], pos % 1.0)
+                zones[z] = scale(c, 0.45 + 0.3 * bass + 0.25 * k)
+        else:  # drop: EXTREME trippy blinking over the whole strip, white-out at the absolute max
+            color = RAINBOW[self.kicks % len(RAINBOW)]
+            if self.kicks % 2:
+                color = lerp_color(color, mid, 0.35)                     # your color in between
+            w = min(1.0, self.white / 0.85)
+            # every kick starts trippy and eases into white as it fades (more white at the max)
+            ease = (1.0 - k) ** 0.5
+            flash = lerp_color(color, WHITE, min(1.0, w * (0.35 + 0.65 * ease)))
+            glow = scale(lerp_color(mid, WHITE, w * 0.5), 0.12 * bass)   # bass keeps a dim glow
+            # odd kicks burst from the center, even kicks slam in from the edges
+            order = (k, lag * 0.9 + k * 0.1, lag * 0.7) if self.kicks % 2 else (lag * 0.7, lag * 0.9 + k * 0.1, k)
+            zones = [lerp_color(glow, flash, min(1.0, o)) for o in order]
+            sharp = 1.0
+        return [(*zones[ZONE_OF[i]], sharp) for i in range(15)]
+
+
+def scale(c, f):
+    f = max(0.0, min(1.0, f))
+    return (int(c[0] * f), int(c[1] * f), int(c[2] * f))
+
+
 def build_govee_packet(bytes_list):
     cmd = bytearray(bytes_list + [0x00] * (19 - len(bytes_list)))
     checksum = 0
@@ -214,6 +323,7 @@ async def run_strip_bridge():
                 prev_pixels = [None] * 15
                 smooth_state = [None] * 15
                 frame_counter = 0
+                stage_fx = StageFx()
 
                 strobe_phase = 0.0
                 last_frame_time = time.time()
@@ -362,8 +472,17 @@ async def run_strip_bridge():
                         neighbor_blend = 0.04 if in_fast_fx else 0.12
                         fade_progress = smoothstep(min(1.0, (now - connect_time) / SWITCH_FADE_SEC))
 
-                        raw_targets = []
-                        for i in range(num_pixels):
+                        raw_targets = stage_fx.frame(now, dt, AUDIO_STATE, ema_sub)
+                        if raw_targets is not None:
+                            raw_targets = raw_targets[:num_pixels]
+                            if len(raw_targets) < num_pixels:
+                                raw_targets += [raw_targets[-1]] * (num_pixels - len(raw_targets))
+                            in_fast_fx = stage_fx.stage == "drop" or stage_fx.kick_env > 0.5
+                            attack_alpha = 0.96 if in_fast_fx else 0.5
+                            decay_alpha = 0.85 if in_fast_fx else 0.25
+                        else:
+                            raw_targets = []
+                        for i in range(num_pixels if not raw_targets else 0):
                             idx = 10 + (i * 3)
                             raw_targets.append(
                                 map_pixel_to_strip_color(

@@ -111,6 +111,19 @@ angelo device remove <name>
 
 Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (kick punches) in the same color; a preset can pass it extra flags via `govee_args` (`dynamic` uses `--rainbow-peaks`).
 
+**`dynamic` on the room lights.** The stages also run on the TV and the Govee strip, within what each can take:
+
+| Stage | TV Ambilight (one color, ≤ ~8 changes/s) | Govee strip (15 segments, ≤ 3 colors per frame) |
+|---|---|---|
+| calm | your color, softly breathing | your color in 3 slow waves, bass adds glow |
+| pulse | your color blooms on every kick | the kick blooms from the center out |
+| groove / build | your color, every other kick (almost) white | your color + white rolling over the strip, kicks light it |
+| synth | the TV's own color drift, wider + faster | R → G → B → white → your color, slowly rolling |
+| EXTREME | a new color every half beat (on the predicted beat) | every kick a rainbow color over the whole strip (center out / edges in), dim bass glow between |
+| white-out | every beat a rainbow color, easing into white right after | every kick starts trippy and eases into white as it fades |
+
+The director shares the stage via `~/.cache/angelo/fx_state.json`; the Govee bridge uses the same kick detector as the rest.
+
 **Keyboard split:** the keyboard has two LedFx virtuals: `pro-gaming-keyboard-keys` (the keys) and `pro-gaming-keyboard-logo` (G logo + Caps/Scroll/Game Mode/Lighting LEDs), so the logo can follow the beat on its own. The original whole-keyboard virtual `pro-gaming-keyboard` is still there for your LedFx Scenes; LedFx switches between them automatically.
 
 **Adding a preset:** open [`presets.py`](presets.py), copy `DynamicPreset`, give it a new `name` + `description`, and add it to `PRESETS` at the bottom. It's then usable as `angelo <name> <device> <color>`, with `--bg`, `--speed` and `noleds` working automatically.

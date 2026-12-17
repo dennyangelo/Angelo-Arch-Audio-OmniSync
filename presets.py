@@ -15,8 +15,10 @@ ADDING A PRESET
     It is then usable as:  angelo <name> <device> [color] [--bg]
 """
 
+import json
 import math
 import time
+from pathlib import Path
 
 from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
 import colorsys
@@ -181,15 +183,20 @@ class Preset:
                 tv.set(0, 0, round(255 * dim))
                 return
 
-        if mode == "idle":
+        if mode in ("idle", "synth"):
             if now - st.get("idle_sent", 0.0) >= 0.5:      # gentle: at most 2 updates/s
                 st["idle_sent"] = now
                 level = round((70 + 130 * st["level"]) / 30) * 30
-                tv.set(hue, sat, level * dim, delta=(6, 25, round(50 * dim)), speed=25)
+                if mode == "synth":                          # melody: the TV's own drift, wider + colorful
+                    tv.set(hue, sat, level * dim, delta=(40, 60, round(60 * dim)), speed=110)
+                else:
+                    tv.set(hue, sat, level * dim, delta=(6, 25, round(50 * dim)), speed=25)
             return
 
         fire = False
-        target = beats.next_on_grid(now, 2 if mode == "flash" else 1)
+        white_now = getattr(self, "white", 0.0)
+        # half beats in the trippy flash; in the white-out 1 per beat (each beat = 2 requests)
+        target = beats.next_on_grid(now, 2 if mode == "flash" and white_now < 0.3 else 1)
         if target is not None:
             when, step = target
             if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
@@ -201,23 +208,45 @@ class Preset:
             st["index"] += 1
         flashing = now < st["flash_until"]
 
-        if mode == "kicks":
+        base = (90 + 70 * st["level"]) * dim                 # follows the bass/loudness between kicks
+        if mode == "pulse":                                  # soft part with kicks: your color blooms
             if flashing:
-                tv.set(hue, sat * 0.55, 255 * dim)           # brighter + whiter: your color, punched
+                tv.set(hue, sat, 230 * dim)
             else:
-                tv.set(hue, sat, 110 * dim, delta=(4, 15, round(30 * dim)), speed=40)
+                tv.set(hue, sat, base * 0.8, delta=(4, 15, round(30 * dim)), speed=30)
+            return
+        if mode == "kicks":                                  # groove: your color + white, kick by kick
+            if flashing:
+                whiter = 0.55 if st["index"] % 2 else 0.15  # every other kick (almost) white
+                tv.set(hue, sat * whiter, 255 * dim)
+            else:
+                tv.set(hue, sat, base, delta=(4, 15, round(30 * dim)), speed=40)
+            return
+        white = getattr(self, "white", 0.0)
+        if white >= 0.3:
+            # absolute max on the TV: every beat a trippy rainbow color that eases into white right
+            # after (2 requests per beat: within what the TV takes).
+            if fire:
+                st["ease_at"] = now + tv.LATENCY + 0.14
+                st["ease_hue"] = (hue + 37 * st["index"]) % 256
+                tv.set(st["ease_hue"], 255, 255 * dim)
+            elif st.get("ease_at") and now >= st["ease_at"]:
+                st["ease_at"] = None
+                tv.set(st["ease_hue"], 255 * (1.0 - 0.9 * min(1.0, white / 0.85)), 255 * dim)
             return
         # flash: a new full-power color every half beat: your color, rainbow, your color, white, ...
         # (one request per change: this TV can't take more than ~6 changes/s reliably)
         cycle = [(hue, sat), ((hue + 85) % 256, 255), (hue, sat), (0, 0), (hue, sat), ((hue + 170) % 256, 255)]
         c_hue, c_sat = cycle[st["index"] % len(cycle)]
-        white = getattr(self, "white", 0.0)                 # absolute max: colors wash out to white
         tv.set(c_hue, c_sat * (1.0 - 0.85 * white), 255 * dim)
 
 
 # ---------------------------------------------------------------------------
 # default: the original angelo look (moved here from govee_ledfx.py)
 # ---------------------------------------------------------------------------
+FX_STATE_FILE = Path.home() / ".cache" / "angelo" / "fx_state.json"
+
+
 class DefaultPreset(Preset):
     name = "default"
     description = "Smooth wavelength in your color, white peaks; heats up on drops (the classic angelo look)"
@@ -832,6 +861,21 @@ class DynamicPreset(Preset):
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
 
+    def share_state(self, now):
+        """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out
+        level and tempo, 5x per second. The bridge renders the same stage on the strip."""
+        if now - getattr(self, "_state_written", 0.0) < 0.2:
+            return
+        self._state_written = now
+        try:
+            FX_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = FX_STATE_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"t": now, "stage": self.stage, "white": round(self.white, 3),
+                                       "bpm": round(self.tempo_now * 128, 1)}), encoding="utf-8")
+            tmp.replace(FX_STATE_FILE)
+        except OSError:
+            pass
+
     def sticky_tempo(self, bpm, now):
         """The tempo the FX run at. Small changes follow right away; a big jump (an octave slip or
         a wrong estimate for a moment) only counts once it held for 4 s, so the FX don't suddenly
@@ -962,12 +1006,11 @@ class DynamicPreset(Preset):
         quiet = getattr(ctx, "beats", None) is not None and ctx.beats.scene == "quiet"
         # The TV follows the stage the keyboard SHOWS (incl. its minimum hold), so both switch together.
         shown = self.stage
-        if shown == self.STAGE_DROP:
-            tv_mode = "flash"
-        elif shown in (self.STAGE_GROOVE, self.STAGE_BUILD, self.STAGE_PULSE) or (shown == self.STAGE_SYNTH and self.drums):
-            tv_mode = "kicks" if not quiet or shown == self.STAGE_PULSE else "idle"
-        else:
-            tv_mode = "idle"
+        tv_mode = {self.STAGE_DROP: "flash", self.STAGE_GROOVE: "kicks", self.STAGE_BUILD: "kicks",
+                   self.STAGE_PULSE: "pulse", self.STAGE_SYNTH: "synth"}.get(shown, "idle")
+        if quiet and tv_mode == "kicks":
+            tv_mode = "pulse"
+        self.share_state(now)
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         pushed_stage, pushed_variant = self.pushed_layout
 
