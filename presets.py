@@ -172,8 +172,8 @@ class DefaultPreset(Preset):
 # ---------------------------------------------------------------------------
 class DynamicPreset(Preset):
     name = "dynamic"
-    description = ("Super fast RGB rainbow blinking (Trippy Visualizer) on the peaks, your color underneath; "
-                   "tempo-locked, switches movement/effect on build-ups and drops")
+    description = ("Slow flowing FX in your color when it's calm; super fast RGB rainbow blinking "
+                   "(Trippy Visualizer) as soon as the beat kicks in; tempo-locked, changes on build-ups/drops")
 
     govee_args = ["--rainbow-peaks"]   # Govee: white kick flashes become fast rainbow flashes
 
@@ -183,7 +183,13 @@ class DynamicPreset(Preset):
     KICKS_PER_MOVEMENT_CHANGE = 16      # ~4 bars of four-on-the-floor
     LEDFX_FPS = 60.0
 
-    STAGE_GROOVE, STAGE_BUILD, STAGE_DROP = "groove", "build", "drop"
+    STAGE_CALM, STAGE_GROOVE, STAGE_BUILD, STAGE_DROP = "calm", "groove", "build", "drop"
+
+    # Calm parts (no kicks): slow flowing effects in your color, a different one each time.
+    CALM_EFFECTS = ["melt", "lava_lamp", "energy2"]
+    SECONDS_WITHOUT_KICKS_FOR_CALM = 2.5
+    CALM_ACTIVITY = 0.38          # below this (and no kicks) = calm
+    KICKS_TO_LEAVE_CALM = 2       # kicks within 1.6 s that bring the blinking back
     STROBE_STEPS = ["1/2 (.-. )", "1/4 (.o. )", "1/8 (◉◡◉ )", "1/16 (◉﹏◉ )"]
 
     def __init__(self):
@@ -193,14 +199,28 @@ class DynamicPreset(Preset):
         self.movement_variant = 0
         self.kicks_since_movement_change = 0
         self.stage = self.STAGE_GROOVE
+        self.calm = False
+        self.calm_effect_index = -1
+        self.last_kick_time = 0.0
 
     # --- helpers --------------------------------------------------------
-    def stage_for(self, climax_level):
+    def stage_for(self, ctx, climax_level, kick_onset, now):
+        if kick_onset:
+            self.last_kick_time = now
+        beats = getattr(ctx, "beats", None)
+        if beats is not None:
+            if self.calm:
+                if beats.recent_kicks >= self.KICKS_TO_LEAVE_CALM:
+                    self.calm = False          # it gets dynamic again -> blinking
+            elif (now - self.last_kick_time) >= self.SECONDS_WITHOUT_KICKS_FOR_CALM \
+                    and beats.activity < self.CALM_ACTIVITY and climax_level < 0.2:
+                self.calm = True
+                self.calm_effect_index = (self.calm_effect_index + 1) % len(self.CALM_EFFECTS)
         if climax_level >= 0.55:
             return self.STAGE_DROP
         if climax_level >= 0.35:
             return self.STAGE_BUILD
-        return self.STAGE_GROOVE
+        return self.STAGE_CALM if self.calm else self.STAGE_GROOVE
 
     def flash_decay(self, tempo_mult, speed, beat_fraction):
         """blade_power_plus fades each frame by (decay/2 + 0.45). Pick decay so a
@@ -233,6 +253,29 @@ class DynamicPreset(Preset):
         step = (end - start) / (len(rainbow) - 1)
         peaks = ", ".join(f"{c} {round(start + i * step)}%" for i, c in enumerate(rainbow))
         return f"linear-gradient(90deg, {dark} 0%, {mid} 30%, {peaks})"
+
+    def calm_gradient(self, ctx):
+        dark, mid = ctx.hex_dark, ctx.hex_mid
+        return f"linear-gradient(90deg, {dark} 0%, {mid} 40%, {mid} 70%, {dark} 100%)"
+
+    def calm_effect(self, ctx, vid, role, common):
+        """Slow, flowing, still audio-reactive: your color only, no rainbow blinking."""
+        cfg = {k: v for k, v in common.items() if k != "fix_hues"}
+        cfg.update({"gradient": self.calm_gradient(ctx), "gradient_roll": clamp_roll(0.8 * ctx.speed),
+                    "mirror": role in ("keyboard", "tv"), "blur": 2.0 if role != "logo" else 0.0})
+        if role == "logo":
+            # Logo keeps breathing on the bass, just slower.
+            cfg.update({"frequency_range": "Bass", "multiplier": 1.0, "fix_hues": True,
+                        "decay": self.flash_decay(1.0, ctx.speed, 0.9), "mirror": False})
+            return "blade_power_plus", cfg
+        effect_type = self.CALM_EFFECTS[max(0, self.calm_effect_index)]
+        if effect_type == "melt":
+            cfg.update({"speed": round(min(1.0, 0.25 * ctx.speed), 3), "reactivity": 0.5})
+        elif effect_type == "lava_lamp":
+            cfg.update({"speed": round(min(15.0, 3.0 * ctx.speed), 2), "contrast": 0.6, "reactivity": 0.35})
+        else:  # energy2
+            cfg.update({"speed": round(min(1.0, 0.12 * ctx.speed), 3), "reactivity": 0.4})
+        return effect_type, cfg
 
     def rainbow_roll(self, ctx):
         """Max roll (10) = the Trippy Visualizer speed; --speed below 1 slows it down."""
@@ -282,10 +325,22 @@ class DynamicPreset(Preset):
         drop = stage == self.STAGE_DROP
         build = stage == self.STAGE_BUILD
 
+        if stage == self.STAGE_CALM:
+            return self.calm_effect(ctx, vid, role, common)
+
         if role == "logo":
-            # Always locked to the beat: one rainbow flash per beat, double time on drops.
-            freq = self.strobe_frequency(tempo_mult, ctx.speed, 1 if drop else 0)
-            return self.beat_strobe(ctx, common, freq, flash_sharpness=6.0, blur=0.0, mirror=False)
+            # G logo + top LEDs: hit straight on the bass (no separate beat clock that can drift),
+            # whole 5 LEDs flash in the cycling rainbow, very short so every kick stands apart.
+            cfg = dict(common)
+            cfg.update({
+                "frequency_range": "Bass",
+                "multiplier": 1.0,
+                "mirror": False,
+                "blur": 0.0,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.15 if drop else 0.2),
+                "gradient_roll": self.rainbow_roll(ctx),
+            })
+            return "blade_power_plus", cfg
 
         if drop:
             extra = {"keyboard": 0, "mouse": 1, "tv": 0}[role]
@@ -347,7 +402,8 @@ class DynamicPreset(Preset):
         ctx.logger.info("dynamic preset: color %s on %s (tv: %s)", ctx.color_name, ctx.desk_virtuals, ctx.tv_virtual)
 
     def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
-        stage = self.stage_for(climax_level)
+        stage = self.stage_for(ctx, climax_level, kick_onset, now)
+        pushed_stage, pushed_variant = self.pushed_layout
 
         if kick_onset:
             self.kicks_since_movement_change += 1
@@ -355,20 +411,21 @@ class DynamicPreset(Preset):
                 self.kicks_since_movement_change = 0
                 self.movement_variant = (self.movement_variant + 1) % 4
 
-        if stage != self.stage:
-            # New section of the song: new movement as well.
-            self.movement_variant = (self.movement_variant + 1) % 4
-            self.kicks_since_movement_change = 0
-            self.stage = stage
-
         since_push = now - self.last_push
-        layout = (stage, self.movement_variant)
-        if layout != self.pushed_layout:
-            # Section / movement change: full effect switch, landing on a kick when possible.
+        if stage != pushed_stage or self.movement_variant != pushed_variant:
+            # New section or new movement: full effect switch, landing on a kick when possible.
+            # Leaving calm happens right on the kick that brings the beat back.
             if since_push >= self.MIN_SECONDS_BETWEEN_PUSHES and (kick_onset or since_push >= 2.0):
+                if stage != pushed_stage:
+                    self.movement_variant = (pushed_variant + 1) % 4   # new section = new movement
+                    self.kicks_since_movement_change = 0
+                self.stage = stage
                 self.apply(ctx, stage, tempo_mult, climax_level)
-                ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d", stage, round(128 * tempo_mult), self.movement_variant)
-                self.pushed_layout, self.pushed_tempo, self.last_push = layout, tempo_mult, now
+                extra = f" fx={self.CALM_EFFECTS[self.calm_effect_index]}" if stage == self.STAGE_CALM else ""
+                ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d%s", stage, round(128 * tempo_mult),
+                                self.movement_variant, extra)
+                self.pushed_layout = (stage, self.movement_variant)
+                self.pushed_tempo, self.last_push = tempo_mult, now
             return
 
         # Same section: follow real tempo changes only (hysteresis), on a kick.

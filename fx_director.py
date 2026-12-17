@@ -75,6 +75,7 @@ def main():
 
     monitor = AudioLevelMonitor(logger=log).start()
     beats = BeatTracker(monitor.levels)
+    ctx.beats = beats  # presets can read beats.activity / beats.recent_kicks
     frame_seconds = 1.0 / max(10.0, args.fps)
     while True:
         now = time.time()

@@ -91,6 +91,8 @@ class BeatTracker:
         self.tempo_mult = 1.0
         self.climax_level = 0.0
         self.kick_onset = False
+        self.recent_kicks = 0       # kicks in the last 1.6 s
+        self.activity = 0.0         # 0 = quiet/ambient ... 1 = busy; slow-moving (~1-2 s)
 
     def beats_per_minute(self):
         return round(128.0 * self.tempo_mult)
@@ -128,6 +130,15 @@ class BeatTracker:
         self.tempo_mult += (self.smoothed_tempo - self.tempo_mult) * 0.10
 
         recent_kicks = sum(1 for t in valid_kicks if (now - t) <= 1.6)
+        self.recent_kicks = recent_kicks
+        if active:
+            # Same intensity formula as the Govee bridge, smoothed into 'activity'.
+            rel_vol = min(1.0, max(0.0, (real_rms - self.ema_rms * 0.55) / max(0.04, self.ema_rms * 0.85)))
+            rel_punch = min(1.0, max(0.0, (real_punch - self.ema_punch * 0.60) / max(0.04, self.ema_punch * 0.95)))
+            intensity = min(1.0, rel_vol * 0.45 + rel_punch * 0.35 + recent_kicks * 0.06)
+        else:
+            intensity = 0.0
+        self.activity += (intensity - self.activity) * 0.03
         if active:
             energy_surge = max(0.0, (real_rms / max(0.02, self.ema_rms) - 1.08) / 0.35)
             tempo_gate = max(0.0, (self.tempo_mult - 0.98) / 0.38)
