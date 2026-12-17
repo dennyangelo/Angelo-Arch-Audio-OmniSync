@@ -69,7 +69,7 @@ DEFAULT_SETTINGS = {
         "off_brightness": "0.40",
         "devices": "keyboard, mouse, g502",
     },
-    "fx": {"speed": "1.0"},
+    "fx": {"speed": "1.0", "detect": "100%", "opacity": "100%"},
     "tv": {
         "enabled": "yes",
         "virtual": "philips-ambilight-tv",

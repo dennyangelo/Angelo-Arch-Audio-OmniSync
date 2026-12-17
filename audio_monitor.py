@@ -112,6 +112,7 @@ class BeatTracker:
         self.bpm_history = deque(maxlen=40)   # (time, bpm) of confident estimates, ~20 s
         self._raw_bpms = deque(maxlen=5)
         self._next_bpm_time = 0.0
+        self._last_confident = 0.0
 
     def estimate_bpm(self, now):
         """Tempo from the autocorrelation of the bass onset envelope over the last 6 s.
@@ -145,11 +146,18 @@ class BeatTracker:
         half = int(round(best / 2))
         if bpm < 100 and half >= lo - 1 and ac.get(half, 0) >= 0.6 * b:
             bpm *= 2
+        # stay in the same octave as the tempo we already locked on (150 must not flip to 75 or 300)
+        if self.bpm and now - self._last_confident < 10.0:   # a new song after a pause may differ
+            for factor in (2.0, 0.5):
+                if abs(bpm * factor - self.bpm) <= 0.08 * self.bpm:
+                    bpm *= factor
+                    break
         self.bpm_confidence = max(0.0, min(1.0, b / 0.35))
         if self.bpm_confidence >= 0.4:
             self._raw_bpms.append(bpm)
             self.bpm = sorted(self._raw_bpms)[len(self._raw_bpms) // 2]   # median of the last 5
             self.bpm_history.append((now, self.bpm))
+            self._last_confident = now
 
     def bpm_climb(self, now, seconds=8.0):
         """How much the measured BPM went up within the last `seconds` (0 if it didn't)."""

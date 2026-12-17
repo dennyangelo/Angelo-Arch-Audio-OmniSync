@@ -28,6 +28,8 @@ def parse_args():
     parser.add_argument("--bg", action="store_true", help="use the --bg background glow from settings.conf")
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--fps", type=float, default=35.0)
+    parser.add_argument("--detect", type=float, default=1.0, help="1.0 = normal, 2.0 = wild FX kick in much sooner")
+    parser.add_argument("--opacity", type=float, default=1.0, help="global brightness of everything LedFx drives")
     parser.add_argument("--desk", default="", help="comma separated LedFx virtual ids to drive")
     parser.add_argument("--tv", default="", help="LedFx virtual id of the TV (empty = leave the TV alone)")
     return parser.parse_args()
@@ -65,12 +67,17 @@ def main():
     ctx = PresetContext(
         palette=palette_for(args.color), color_name=args.color,
         background_enabled=args.bg, background_hex=bg_hex, background_brightness=bg_brightness,
-        background_targets=background_targets, speed=args.speed,
+        background_targets=background_targets, speed=args.speed, detect=args.detect,
         desk_virtuals=desk, tv_virtual=tv, stock_effects=load_stock_effects(), logger=log,
     )
+    try:
+        # Opacity = LedFx global brightness: everything (keyboard, mouse, TV) dimmer, effects untouched.
+        ledfx_request("PUT", "/config", {"global_brightness": max(0.05, min(1.0, args.opacity))})
+    except LedFxError as exc:
+        log.warning("Could not set opacity %.0f%%: %s", args.opacity * 100, exc)
     preset = create_preset(args.preset)
-    log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f desk=%s tv=%s",
-             args.preset, args.color, args.bg, bg_hex, bg_brightness, args.speed, desk, tv)
+    log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f detect=%.2f opacity=%.2f desk=%s tv=%s",
+             args.preset, args.color, args.bg, bg_hex, bg_brightness, args.speed, args.detect, args.opacity, desk, tv)
     preset.start(ctx)
 
     monitor = AudioLevelMonitor(logger=log).start()

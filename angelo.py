@@ -40,9 +40,20 @@ HELP_WORDS = {"help", "-h", "--help", "?", "hulp"}
 COLOR_WORDS = {"colors", "color", "kleur", "kleuren", "colours", "colour"}
 OFF_WORDS = {"off", "stop", "uit"}
 NOLEDS_WORDS = {"noleds", "nolights", "noled"}
+NOGOVEE_WORDS = {"nogovee", "tvonly", "tv-only"}
 BG_WORDS = {"--bg", "bg", "-bg"}
 RESTART_WORDS = {"--restart", "restart"}
-COMMAND_WORDS = {"presets", "devices", "device", "status", "logs", "log", "tv"}
+COMMAND_WORDS = {"presets", "devices", "device", "status", "logs", "log", "tv", "ambi", "ambilight"}
+
+# Value options: name -> (aliases, min %, max %, what it does). Typed as  name:150%  name=150%
+# --name=1.5  or a bare number (1.5 = 150%).
+VALUE_OPTIONS = {
+    "speed": ({"speed", "fx"}, 25, 300, "how fast the FX move"),
+    "detect": ({"detect", "detection", "intensity", "sensitivity", "gevoeligheid"}, 25, 400,
+               "how easily the wild FX kick in (200% = sooner, 50% = only on really hard parts)"),
+    "opacity": ({"opacity", "brightness", "helderheid", "dim"}, 5, 100, "global brightness of all lights"),
+}
+VALUE_ALIASES = {alias: name for name, (aliases, *_rest) in VALUE_OPTIONS.items() for alias in aliases}
 
 
 class UsageError(Exception):
@@ -181,6 +192,7 @@ USAGE
   angelo <device> [color] [options]             default preset
   angelo <preset> <device> [color] [options]    pick another preset
   angelo off                                    stop everything, room lights off
+  angelo ambi off                               only the TV Ambilight off, right now
 
 DEVICES  (add your own: angelo device add <name> <MAC or sound card>)
 {dev_lines}
@@ -193,14 +205,19 @@ COLORS  (default: {settings.get('defaults', 'color')})
 
 OPTIONS
   noleds         keyboard & mouse only: Govee strip and TV Ambilight stay off
+  nogovee        keyboard, mouse + TV Ambilight, Govee strip off
   --bg           soft background glow so you see your keys in the dark
                  (color & brightness: config/angelo/settings.conf [background])
-  --speed=0.5    how dynamic the FX move: 0.25 calm ... 1 normal ... 3 wild
-                 (default: [fx] speed in settings.conf, now {settings.get('fx', 'speed')})
+  speed:50%      how fast the FX move: 25% calm ... 100% normal ... 300% wild
+                 (also --speed=0.5; default: [fx] speed in settings.conf, now {settings.get('fx', 'speed')})
+  detect:200%    how easily the wild FX kick in: 50% = only on really hard parts,
+                 200% = much sooner (aliases: intensity, sensitivity; default 100%)
+  opacity:60%    make ALL lights dimmer, nothing else changes (5% - 100%, default 100%)
   --restart      full LedFx restart (slower; use when something looks stuck)
 
 MORE
   angelo colors | presets | devices | status | tv | logs [name]
+  angelo ambi off                        TV Ambilight off right now (rest keeps running)
   angelo device scan                     list sound cards + paired Bluetooth devices
   angelo device add <name> <MAC|card>    add an audio output
   angelo device remove <name>
@@ -208,7 +225,8 @@ MORE
 EXAMPLES
   angelo {first_dev} red
   angelo {first_dev} noleds yellow --bg
-  angelo dynamic {first_dev} cyan --speed=1.5
+  angelo dynamic {first_dev} cyan speed:150%
+  angelo dynamic {first_dev} yellow nogovee detect:200% opacity:70%
   angelo off"""
 
 
@@ -229,13 +247,17 @@ class StartRequest:
         self.noleds = False
         self.bg = False
         self.speed = None
+        self.detect = None
+        self.opacity = None
+        self.nogovee = False
         self.restart = False
 
 
 def parse_start_args(words, devices, settings):
     lookup = device_lookup(devices)
     req = StartRequest()
-    known = set(lookup) | set(PRESETS) | set(PALETTES) | NOLEDS_WORDS | BG_WORDS | RESTART_WORDS | OFF_WORDS | COMMAND_WORDS
+    known = (set(lookup) | set(PRESETS) | set(PALETTES) | NOLEDS_WORDS | NOGOVEE_WORDS | BG_WORDS | RESTART_WORDS
+             | OFF_WORDS | COMMAND_WORDS | {f"{alias}:100%" for alias in VALUE_ALIASES})
     example_dev = next(iter(devices), "koptelefoon")
 
     i = 0
@@ -262,17 +284,15 @@ def parse_start_args(words, devices, settings):
             req.bg = True
         elif word in RESTART_WORDS:
             req.restart = True
-        elif word.lstrip("-").startswith("speed"):
-            value = word.split("=", 1)[1] if "=" in word else (words[i + 1] if i + 1 < len(words) else "")
-            if "=" not in word:
+        elif word in NOGOVEE_WORDS:
+            req.nogovee = True
+        elif re.split(r"[:=]", word.lstrip("-"), maxsplit=1)[0] in VALUE_ALIASES:
+            key, _, value = (re.split(r"([:=])", word.lstrip("-"), maxsplit=1) + ["", ""])[:3]
+            if not value and i + 1 < len(words):
                 i += 1
-            try:
-                req.speed = float(value)
-            except ValueError:
-                raise UsageError(f"'--speed' needs a number, got '{value}'.",
-                                 "Example: --speed=0.5 (calm), --speed=1 (normal), --speed=2 (wild)") from None
-            if not 0.25 <= req.speed <= 3.0:
-                raise UsageError(f"--speed={req.speed} is out of range.", "Use a value between 0.25 (calm) and 3 (wild).")
+                value = words[i]
+            name = VALUE_ALIASES[key]
+            setattr(req, name, parse_percent(name, value))
         elif word in OFF_WORDS:
             raise UsageError("'off' can't be combined with other words.", "To stop everything just type: angelo off")
         else:
@@ -306,7 +326,31 @@ def parse_start_args(words, devices, settings):
         raise SettingsError(f"[defaults] color = {req.color} in {SETTINGS_FILE} is not a color. {color_overview()}")
     if req.speed is None:
         req.speed = read_float(settings, "fx", "speed", 0.25, 3.0)
+    for name in ("detect", "opacity"):
+        if getattr(req, name) is None:
+            try:
+                setattr(req, name, parse_percent(name, settings.get("fx", name, fallback="100%")))
+            except UsageError as exc:
+                raise SettingsError(f"[fx] {name} in {SETTINGS_FILE}: {exc}") from None
+    if req.noleds and req.nogovee:
+        raise UsageError("'noleds' and 'nogovee' can't be combined.",
+                         "noleds = keyboard & mouse only, nogovee = keyboard, mouse + TV Ambilight.")
     return req
+
+
+def parse_percent(name, value):
+    """'150%', '150' (>= 10 means percent), '1.5' -> 1.5. Checks the range of VALUE_OPTIONS."""
+    _aliases, low, high, what = VALUE_OPTIONS[name]
+    text = str(value).strip().rstrip("%")
+    example = f"Example: {name}:{high // 2 if name != 'opacity' else 60}%  ({what}, {low}% - {high}%)"
+    try:
+        number = float(text)
+    except ValueError:
+        raise UsageError(f"'{name}' needs a percentage, got '{value}'.", example) from None
+    factor = number / 100.0 if (str(value).strip().endswith("%") or number > 10) else number
+    if not low / 100.0 - 1e-9 <= factor <= high / 100.0 + 1e-9:
+        raise UsageError(f"{name}:{factor * 100:g}% is out of range.", example)
+    return round(factor, 3)
 
 
 # ---------------------------------------------------------------------------
@@ -599,8 +643,12 @@ def turn_room_lights_off(settings):
 def start_room_bridges(settings, req):
     if settings.getboolean("tv", "enabled", fallback=True):
         start_background("ambilight", [sys.executable, REPO_DIR / "philips_ambilight_ddp.py"])
-    if settings.getboolean("govee", "enabled", fallback=True):
-        cmd = [govee_python(settings), REPO_DIR / "govee_ledfx.py", f"--color={req.color}", f"--speed={req.speed}"]
+    if req.nogovee:
+        if settings.getboolean("govee", "enabled", fallback=True):
+            start_background("govee", [govee_python(settings), REPO_DIR / "govee_ledfx.py", "--off"])
+    elif settings.getboolean("govee", "enabled", fallback=True):
+        cmd = [govee_python(settings), REPO_DIR / "govee_ledfx.py", f"--color={req.color}", f"--speed={req.speed}",
+               f"--opacity={req.opacity}"]
         if req.device.govee_fast:
             cmd.append("--fast")
         cmd += PRESETS[req.preset].govee_args
@@ -622,13 +670,14 @@ def configure_ledfx_virtuals(settings, req, stock):
     rooms = room_virtuals(settings)
     leds_on = not req.noleds
     for kind, vid in rooms.items():
+        on = leds_on and not (kind == "govee" and req.nogovee)
         if vid not in live:
             log.warning("LedFx has no virtual '%s' ([%s] virtual in settings.conf)", vid, kind)
             continue
-        if live[vid].get("active") != leds_on:
-            set_virtual_active(vid, leds_on)
+        if live[vid].get("active") != on:
+            set_virtual_active(vid, on)
         govee_stock = stock.get(vid) or {}
-        if leds_on and kind == "govee" and govee_stock.get("type"):
+        if on and kind == "govee" and govee_stock.get("type"):
             current = (live[vid].get("effect") or {}).get("type")
             if current != govee_stock["type"]:
                 set_virtual_effect(vid, govee_stock["type"], govee_stock.get("config", {}))
@@ -660,7 +709,8 @@ def command_start(req, settings):
     if not keep_ledfx:
         start_ledfx_fresh()  # boots in the background while we route audio
 
-    needs_bluetooth = req.device.type == "bluetooth" or (not req.noleds and settings.getboolean("govee", "enabled"))
+    needs_bluetooth = req.device.type == "bluetooth" or (not req.noleds and not req.nogovee
+                                                          and settings.getboolean("govee", "enabled"))
     if needs_bluetooth:
         run(["bluetoothctl", "power", "on"], timeout=4)
 
@@ -673,6 +723,9 @@ def command_start(req, settings):
     if req.noleds:
         say("4. noleds: Govee strip & TV Ambilight off (keyboard & mouse stay on)...")
         turn_room_lights_off(settings)
+    elif req.nogovee:
+        say("4. nogovee: TV Ambilight on, Govee strip off  (TV off again fast: angelo ambi off)...")
+        start_room_bridges(settings, req)
     else:
         say("4. Starting Govee strip & TV Ambilight...")
         start_room_bridges(settings, req)
@@ -696,7 +749,8 @@ def command_start(req, settings):
     start_background("route_audio", ["bash", REPO_DIR / "scripts" / "route_yt_bus.sh", "--watch"])
     director_cmd = [sys.executable, REPO_DIR / "fx_director.py", f"--preset={req.preset}", f"--color={req.color}",
                     f"--speed={req.speed}", f"--fps={60 if req.device.govee_fast else 35}",
-                    f"--desk={','.join(desk)}", f"--tv={tv or ''}"]
+                    f"--desk={','.join(desk)}", f"--tv={tv or ''}",
+                    f"--detect={req.detect}", f"--opacity={req.opacity}"]
     if req.bg:
         director_cmd.append("--bg")
     director = start_background("fx_director", director_cmd)
@@ -710,12 +764,16 @@ def command_start(req, settings):
             say(f"   ! {name} stopped right away. Last log lines ({log_file(name)}):")
             for line in tail(log_file(name), 8):
                 say(f"     {line}")
-    extras = " ".join(x for x in ["noleds" if req.noleds else "", "--bg" if req.bg else "",
-                                   f"speed {req.speed:g}" if req.speed != 1.0 else ""] if x)
+    extras = " ".join(x for x in ["noleds" if req.noleds else "", "nogovee" if req.nogovee else "",
+                                   "--bg" if req.bg else "",
+                                   f"speed:{req.speed * 100:g}%" if req.speed != 1.0 else "",
+                                   f"detect:{req.detect * 100:g}%" if req.detect != 1.0 else "",
+                                   f"opacity:{req.opacity * 100:g}%" if req.opacity != 1.0 else ""] if x)
     say(f"Ready in {time.monotonic() - started:.1f}s: {req.preset} | {req.device.name} | {req.color} {extras}".rstrip())
     say("   Problems? angelo status  /  angelo logs")
-    log.info("start done: preset=%s device=%s color=%s noleds=%s bg=%s speed=%s keep_ledfx=%s",
-             req.preset, req.device.name, req.color, req.noleds, req.bg, req.speed, keep_ledfx)
+    log.info("start done: preset=%s device=%s color=%s noleds=%s nogovee=%s bg=%s speed=%s detect=%s opacity=%s "
+             "keep_ledfx=%s", req.preset, req.device.name, req.color, req.noleds, req.nogovee, req.bg, req.speed,
+             req.detect, req.opacity, keep_ledfx)
     return 0
 
 
@@ -781,6 +839,29 @@ def command_logs(words):
 
 def command_tv():
     return subprocess.run([sys.executable, str(REPO_DIR / "philips_tv.py"), "status"]).returncode
+
+
+def command_ambi(words, settings):
+    """angelo ambi off: TV Ambilight off right now, keyboard/mouse/Govee keep running."""
+    action = words[0].lower() if words else ""
+    if action in ("", "status"):
+        return command_tv()
+    if action not in OFF_WORDS:
+        raise UsageError(f"Unknown: angelo ambi {action}",
+                         "Use: angelo ambi off  (TV Ambilight off now)  |  angelo ambi status\n"
+                         "  To turn it on: start with TV, e.g. angelo dynamic koptelefoon yellow nogovee")
+    say("1. Stopping the TV Ambilight bridge...")
+    subprocess.run(["pkill", "-f", "--", "philips_ambilight_ddp.py"], stdout=subprocess.DEVNULL)
+    vid = settings.get("tv", "virtual")
+    try:
+        set_virtual_active(vid, False, timeout=1)
+    except LedFxError:
+        pass  # LedFx not running: nothing sends to the TV anyway
+    say("2. TV back to how it was (Ambilight from the music off)...")
+    result = subprocess.run([sys.executable, str(REPO_DIR / "philips_tv.py"), "restore"], timeout=20)
+    say("TV Ambilight off." if result.returncode == 0 else
+        f"Bridge stopped, but the TV did not answer. See: angelo logs philips_tv")
+    return 0
 
 
 # --- device management ------------------------------------------------------
@@ -915,6 +996,8 @@ def main(argv):
         return command_logs(words[1:])
     if first == "tv":
         return command_tv()
+    if first in ("ambi", "ambilight"):
+        return command_ambi(words[1:], settings)
     if first in OFF_WORDS:
         if len(words) > 1:
             raise UsageError("'off' takes no other words.", "Just type: angelo off")

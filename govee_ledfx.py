@@ -41,6 +41,7 @@ SWITCH_FADE_SEC = 0.55
 ACTIVE_PALETTE = PALETTES["purple"]
 ACTIVE_COLOR_NAME = "geen"
 FX_SPEED = 1.0
+OPACITY = 1.0   # angelo opacity:60% -> everything dimmer, nothing else changes
 for idx, arg in enumerate(sys.argv[1:], start=1):
     val = None
     if arg.startswith("--color="):
@@ -57,6 +58,11 @@ for idx, arg in enumerate(sys.argv[1:], start=1):
             FX_SPEED = max(0.25, min(3.0, float(arg.split("=", 1)[1])))
         except ValueError:
             log.warning("Ignoring invalid %s (expected a number like 1.0)", arg)
+    if arg.startswith("--opacity="):
+        try:
+            OPACITY = max(0.05, min(1.0, float(arg.split("=", 1)[1])))
+        except ValueError:
+            log.warning("Ignoring invalid %s (expected a number like 0.6)", arg)
 
 def smoothstep(t):
     t = max(0.0, min(1.0, t))
@@ -396,9 +402,9 @@ async def run_strip_bridge():
                                 smooth_state[i] = lerp_float(smooth_state[i], target_rgb, effective_alpha)
 
                             rgb = (
-                                int(round(smooth_state[i][0])),
-                                int(round(smooth_state[i][1])),
-                                int(round(smooth_state[i][2])),
+                                int(round(smooth_state[i][0] * OPACITY)),
+                                int(round(smooth_state[i][1] * OPACITY)),
+                                int(round(smooth_state[i][2] * OPACITY)),
                             )
 
                             diff = color_diff(rgb, prev_pixels[i])
