@@ -240,7 +240,7 @@ class Preset:
         # Slow sway of the hue around your color in the calmer modes (a little back and forth).
         sway = 14 * math.sin(now * 2 * math.pi / 9.0)
 
-        rank = {"idle": 0, "synth": 0, "pulse": 1, "kicks": 2, "flash": 3}
+        rank = {"idle": 0, "synth": 0, "pulse": 1, "kicks": 2, "rise": 2.5, "flash": 3}
         if mode != st.get("mode"):
             calmer = rank.get(mode, 0) < rank.get(st.get("mode"), 0)
             st["mode"] = mode
@@ -252,6 +252,25 @@ class Preset:
                 st["fall_at"] = now + 0.15
                 send(0, 0, round(255 * dim))
                 return
+
+        if mode == "rise":
+            # Build-up: on/off on the SAME accelerating grid as the keyboard (fired the TV's delay
+            # early), your color getting whiter and brighter, darker between; the Govee joins in.
+            riser = getattr(self, "riser", 0.0)
+            epoch, idx = self.riser_index(now + tv.LATENCY)
+            length = self.riser_toggle_len()[0]
+            if (epoch, idx) != st.get("rise_idx") and now - st.get("last_sent", 0.0) >= 0.12:
+                st["rise_idx"] = (epoch, idx)
+                on = idx % 2 == 0 or length < 0.12           # too fast for on/off: flashes only
+                if on:
+                    st["rise_n"] = st.get("rise_n", 0) + 1
+                    whiter = sat * (1.0 - 0.75 * riser) * (0.6 if st["rise_n"] % 2 else 1.0)
+                    bri = 140 + 115 * riser
+                    send(hue, whiter, bri * dim, delta=(8, 30, 0), speed=255)
+                    self.share_kick(now + tv.LATENCY, (hue % 256) / 255, whiter / 255, bri / 255, "flash")
+                else:
+                    send(hue + sway * 0.5, sat, (80 - 70 * riser) * dim, delta=(8, 30, 10), speed=255)
+            return
 
         if mode in ("idle", "synth"):
             gap = 0.2 if st.get("ease") else 0.5             # gliding: 5 small steps/s, else 2/s
@@ -350,7 +369,7 @@ class Preset:
         glow_lo, glow_hi = {"flash": (25, 150), "kicks": (25, 175), "pulse": (45, 150)}[mode]
         glow = glow_lo + (glow_hi - glow_lo) * st["bass"]
         since = now - st.get("kick_t", -10.0)
-        level = max(glow, st.get("kick_level", 0) * math.exp(-since / 0.3))    # 3 soft steps down
+        level = max(glow, st.get("kick_level", 0) * math.exp(-since / getattr(self, "tv_fade_tau", 0.3)))    # 3 soft steps down
         if target is not None and target[0] - tv.LATENCY - now < 0.15:
             return                    # a kick flash goes out within 0.15 s: don't make it wait
         last = st.get("last_bri", 0)
@@ -542,6 +561,13 @@ class DynamicPreset(Preset):
         self.low_energy_time = -100.0
         self.drop_hit = False
         self.drums = False
+        self.riser = 0.0               # 0..1: build-up towards a drop (energy climbing for seconds)
+        self.riser_since = None
+        self.riser_seen = -100.0       # last moment a riser was running
+        self.riser_peak = 0.0
+        self.energy_hist = []          # (t, energy) ~10/s, last 8 s
+        self.drop_started = -100.0
+        self.drop_from_riser = False
         self.gate_pushed = None        # logo/mouse multiplier state pushed to LedFx
         self.stage_started = 0.0
         self.white = 0.0               # 0..1: how far EXTREME has gone into white (absolute max)
@@ -591,7 +617,9 @@ class DynamicPreset(Preset):
             # a full regular pattern or the stage hold.
             if beats.energy < 0.5:
                 self.low_energy_time = now
-            self.drop_hit = (beats.energy >= 0.75 and now - self.low_energy_time <= 4.0
+            # ... or loud with kicks right after a build-up (riser) toward it
+            self.drop_hit = ((beats.energy >= 0.75 and now - self.low_energy_time <= 4.0
+                              or beats.energy >= 0.68 and now - self.riser_seen <= 3.0 and self.riser >= 0.0)
                              and beats.recent_kicks >= 2 and beats.scene != "quiet")
             if self.drop_hit:
                 self.last_pattern, self.drums, self.calm = now, True, False
@@ -749,7 +777,7 @@ class DynamicPreset(Preset):
         mid, light = ctx.hex_mid, ctx.hex_light
         warm, cool = self.hue_hex(mid, -13), self.hue_hex(mid, 13)
         stops = [self.shade_hex(mid, 0.08), self.shade_hex(mid, 0.35), warm, mid]
-        for i in range(3):
+        for i in range(2):
             peak = self.WHITE_MIX if self.movement_variant % 2 == 0 else self.WHITE_MIX[::-1]
             stops += [self.mix_hex(mid, peak[0], 0.5), *peak, light, mid,
                       cool if i % 2 else warm, self.shade_hex(mid, 0.4), self.shade_hex(mid, 0.12),
@@ -1073,6 +1101,8 @@ class DynamicPreset(Preset):
                 "mirror": True,
                 "multiplier": 0.85,
                 "blur": 2.6,
+                # slower roll than the trippy max: the dark <-> color fades are visible waves
+                "gradient_roll": clamp_roll(3.0 * tempo_mult * min(1.0, ctx.speed)),
                 "decay": self.flash_decay(tempo_mult, ctx.speed, 0.55),
             })
         else:  # tv: 3 LEDs left + 3 right, mirrored so both sides blink together
@@ -1252,18 +1282,25 @@ class DynamicPreset(Preset):
             return
         beat = 0.468 / max(0.5, self.tempo_now)
         t = time.monotonic()
-        moments = [t] + ([t + beat / 2] if beat >= 0.36 else [])   # kick + off-beat
+        into = time.time() - self.drop_started
+        level = 1.0 if into >= 3.0 else round(0.55 + 0.15 * into, 2)    # strobe grows into the drop
+        offbeat = beat >= 0.36 and into >= 1.5
+        moments = [t] + ([t + beat / 2] if offbeat else [])          # kick + off-beat
         for at in moments:
-            self.strobe_at(ctx, targets, at, 1.0)
+            self.strobe_at(ctx, targets, at, level)
             self.strobe_at(ctx, targets, at + self.STROBE_ON, 0.0)
 
     def strobe_at(self, ctx, targets, at, level):
+        self.strobe_patch(ctx, targets, at, None, level)
+
+    def strobe_patch(self, ctx, targets, at, patch, level=None):
+        """Queue a small in-place change (no color keys = no rebuild) for the timer thread."""
         if not hasattr(self, "_strobe_events"):
             self._strobe_events, self._strobe_lock = [], threading.Condition()
             threading.Thread(target=self._strobe_loop, args=(ctx,), daemon=True).start()
         with self._strobe_lock:
             self._strobe_seq = getattr(self, "_strobe_seq", 0) + 1
-            heapq.heappush(self._strobe_events, (at, self._strobe_seq, tuple(targets), level))
+            heapq.heappush(self._strobe_events, (at, self._strobe_seq, tuple(targets), level, patch))
             self._strobe_lock.notify()
 
     def _strobe_loop(self, ctx):
@@ -1272,7 +1309,11 @@ class DynamicPreset(Preset):
                 while not self._strobe_events or self._strobe_events[0][0] > time.monotonic():
                     wait = (self._strobe_events[0][0] - time.monotonic()) if self._strobe_events else None
                     self._strobe_lock.wait(wait)
-                at, _, targets, level = heapq.heappop(self._strobe_events)
+                at, _, targets, level, patch = heapq.heappop(self._strobe_events)
+            if patch is not None:
+                for vid in targets:
+                    ctx.push(vid, "blade_power_plus", patch)
+                continue
             if level > 0 and (time.monotonic() - at > 0.05 or self.stage != self.STAGE_DROP):
                 continue                        # late or the drop is over: skip the flash itself
             off = round(self.WHITE_BACKGROUND * self.white, 2) if self.stage == self.STAGE_DROP else None
@@ -1281,6 +1322,98 @@ class DynamicPreset(Preset):
                     ctx.push(vid, "blade_power_plus", {"background_brightness": level})
                 elif off is not None:
                     ctx.push(vid, "blade_power_plus", {"background_brightness": off})
+
+    # --- build-up (riser) toward a drop ------------------------------------------------------
+    # The energy climbs for seconds (snare roll, riser, filter opening) without being in the drop
+    # yet. Keyboard + mouse, TV and Govee then strobe on an ACCELERATING grid (every beat -> every
+    # half beat -> every quarter), deeper dark in between and whiter as it climbs: the opbouw that
+    # hands over into the drop's strobe.
+    RISER_MIN_SECONDS = 1.2
+    RISER_FULL_SECONDS = 7.0
+
+    def update_riser(self, ctx, now):
+        beats = getattr(ctx, "beats", None)
+        if beats is None:
+            return
+        e = beats.energy
+        if not self.energy_hist or now - self.energy_hist[-1][0] >= 0.1:
+            self.energy_hist.append((now, e))
+            self.energy_hist = [x for x in self.energy_hist if now - x[0] <= 8.0]
+        past = [v for t, v in self.energy_hist if now - t <= 6.0]
+        ago = [v for t, v in self.energy_hist if 1.6 <= now - t <= 2.4]
+        rising = (past and ago and e >= 0.35 and e - min(past) >= 0.14 and e - sum(ago) / len(ago) >= 0.03
+                  and not (beats.scene == "max" and beats.kicks_regular))
+        climbing = rising or (self.building and not self.calm)      # tempo build-up counts too
+        if self.extreme or self.stage == self.STAGE_DROP:
+            if self.riser_since is not None:
+                self.end_riser(ctx, now)
+            return
+        if self.riser_since is None:
+            if climbing:
+                self.rise_start = getattr(self, "rise_start", None) or now
+                if now - self.rise_start >= self.RISER_MIN_SECONDS:
+                    self.riser_since, self.riser_peak, self.riser_e0 = now, e, min(past) if past else e
+                    self.riser_anchor, self.riser_sub = now, 0
+                    ctx.logger.info("dynamic: build-up detected (energy %.2f) -> accelerating strobe", e)
+            else:
+                self.rise_start = None
+            return
+        self.riser_peak = max(self.riser_peak, e)
+        if e < self.riser_peak - 0.12 or e < 0.3 or now - self.riser_since > 20.0:
+            self.end_riser(ctx, now)
+            return
+        self.riser_seen = now
+        t_part = min(1.0, (now - self.riser_since) / self.RISER_FULL_SECONDS)
+        e_part = min(1.0, max(0.0, (e - self.riser_e0) / 0.35))
+        self.riser = round(max(self.riser * 0.98, 0.6 * t_part + 0.4 * e_part), 3)
+
+    def end_riser(self, ctx, now):
+        if self.riser_since is not None:
+            self.riser_seen = now
+            ctx.logger.info("dynamic: build-up over (level %.2f)%s", self.riser,
+                            " -> DROP" if self.extreme else "")
+        self.riser_since, self.riser, self.rise_start = None, 0.0, None
+        targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in ("keyboard", "mouse")]
+        if targets:
+            self.strobe_patch(ctx, targets, time.monotonic(), {"brightness": 1.0})
+
+    def riser_toggle_len(self):
+        """Length of one on- or off-half of the accelerating strobe (seconds)."""
+        beat = 0.468 / max(0.5, self.tempo_now)
+        sub = 1 if self.riser < 0.35 else (2 if self.riser < 0.7 else 4)
+        return beat / sub / 2, sub
+
+    def riser_index(self, t):
+        """Toggle index at time t on the riser grid (re-anchored when it speeds up)."""
+        length, sub = self.riser_toggle_len()
+        if sub != getattr(self, "riser_sub", 0):
+            # speed-up: start the faster grid at the next boundary of the old one (no skipped beat)
+            self.riser_epoch = getattr(self, "riser_epoch", 0) + 1
+            self.riser_anchor, self.riser_sub = t, sub
+        return self.riser_epoch, int((t - self.riser_anchor) // max(0.05, length))
+
+    def desk_riser(self, ctx, now):
+        if self.riser_since is None:
+            return
+        epoch, idx = self.riser_index(now)
+        if (epoch, idx) == getattr(self, "desk_riser_idx", None):
+            return
+        self.desk_riser_idx = (epoch, idx)
+        on = idx % 2 == 0
+        sub = self.riser_sub
+        roles = ("keyboard",) if sub >= 4 else ("keyboard", "mouse")     # keep LedFx's request rate sane
+        targets = [v for v in ctx.desk_virtuals if self.role(ctx, v) in roles]
+        depth = 0.25 + 0.65 * self.riser                                  # darker between the hits
+        self.strobe_patch(ctx, targets, time.monotonic(),
+                          {"brightness": 1.0 if on else round(1.0 - depth, 2)})
+
+    def tv_fade_tau_for(self, stage):
+        """The TV fades its flashes with the KEYBOARD's animation values: the same part of a beat
+        the keyboard's kick takes to fade (decay) in this stage."""
+        frac = {self.STAGE_DROP: 0.42 - 0.1 * min(1.0, self.white / 0.85), self.STAGE_GROOVE: 0.55,
+                self.STAGE_BUILD: 0.22, self.STAGE_PULSE: 0.4, self.STAGE_SYNTH: 0.6}.get(stage, 1.0)
+        beat = 0.468 / max(0.5, self.tempo_now)
+        return max(0.12, min(0.6, frac * beat / 2.3 * 2.0))   # x2: the TV's ~8 steps/s smear it shorter
 
     def retune_tempo(self, ctx, stage, tempo_mult):
         """Tempo-only change: update just the timing keys in place. No color keys,
@@ -1310,6 +1443,7 @@ class DynamicPreset(Preset):
                 bpm = kick_bpm                  # unsure measurement: trust the steady kicks
             tempo_mult = self.sticky_tempo(bpm, now) / 128.0
         self.tempo_now = tempo_mult
+        self.update_riser(ctx, now)
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         self.animate(ctx, kick_onset, now)
         quiet = getattr(ctx, "beats", None) is not None and ctx.beats.scene == "quiet"
@@ -1321,9 +1455,13 @@ class DynamicPreset(Preset):
             tv_mode = "flash"         # the drop is detected: the TV strobes right away (no stage hold)
         if quiet and tv_mode == "kicks":
             tv_mode = "pulse"
+        if self.riser_since is not None and tv_mode != "flash":
+            tv_mode = "rise"          # build-up: the TV strobes along on the accelerating grid
+        self.tv_fade_tau = self.tv_fade_tau_for(shown)
         self.share_state(now)
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         self.desk_strobe(ctx, kick_onset, now)
+        self.desk_riser(ctx, now)
         pushed_stage, pushed_variant = self.pushed_layout
 
         if kick_onset:
@@ -1344,6 +1482,8 @@ class DynamicPreset(Preset):
                     self.kicks_since_movement_change = 0
                 if stage != pushed_stage:
                     self.stage_started = now
+                    if stage == self.STAGE_DROP:
+                        self.drop_started = now
                 self.stage = stage
                 self.apply(ctx, stage, tempo_mult, climax_level, new_stage=stage != pushed_stage,
                            came_from=pushed_stage)
