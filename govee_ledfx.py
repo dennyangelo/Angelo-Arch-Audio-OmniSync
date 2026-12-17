@@ -335,11 +335,21 @@ class StageFx:
         st = self.stage
         zones = [None] * 5                           # 5 zones of 3 segments (left -> right)
 
+        # the gradients move WITH the music: on the beat grid (when there is one) each beat the
+        # colors glide one step on in the first ~60% of the beat (eased) and rest until the next
+        # kick -- same formula as the TV (presets.room_zone), so both step together
+        if self.grid:
+            b = (now - self.grid[0]) / max(0.2, self.grid[1])
+        else:
+            b = beats_now
+        frac = b - math.floor(b)
+        beat_steps = math.floor(b) + smoothstep(min(1.0, frac / 0.6))
+
         def roll(cycle, per_beat, spread):
-            """Colors flowing smoothly over the 5 zones, `per_beat` color steps per beat."""
+            """Colors flowing over the 5 zones, `per_beat` color steps per beat, stepping on the beat."""
             out = []
             for z in range(5):
-                pos = (beats_now * per_beat * FX_SPEED + z * spread) % len(cycle)
+                pos = (beat_steps * per_beat * FX_SPEED + z * spread) % len(cycle)
                 a, b = cycle[int(pos) % len(cycle)], cycle[(int(pos) + 1) % len(cycle)]
                 out.append(lerp_color(a, b, smoothstep(pos % 1.0)))
             return out
@@ -433,7 +443,7 @@ def hue_turn(c, degrees):
 
 def scale(c, f):
     f = max(0.0, min(1.0, f))
-    return (int(c[0] * f), int(c[1] * f), int(c[2] * f))
+    return (int(round(c[0] * f)), int(round(c[1] * f)), int(round(c[2] * f)))   # round: dim colors keep their hue
 
 
 def build_govee_packet(bytes_list):
@@ -729,16 +739,22 @@ async def run_strip_bridge():
                             )
 
                             diff = color_diff(rgb, prev_pixels[i])
-                            if diff >= COLOR_THRESHOLD:
+                            # dim light: small steps matter (a step of 8 at brightness 20 is a jump),
+                            # so the threshold scales with the brightness
+                            ref = max(max(rgb), max(prev_pixels[i]) if prev_pixels[i] else 0)
+                            if diff >= max(2, round(COLOR_THRESHOLD * ref / 255)):
                                 changes.append((diff, i, rgb))
 
                         changes.sort(reverse=True)
 
                         # Groepeer kleuren op 8-bit stappen (0xF8) zodat BLE-pakketten samenvallen
                         # en alle 15 zones in 2-3 pakketten i.p.v. 7+ pakketten worden bijgewerkt!
+                        # (dim colors are grouped finer: exact below 64, steps of 4 below 128, else 8,
+                        # rounded to the nearest step instead of cut down: no jumps / hue shifts when dark)
                         color_groups = defaultdict(list)
                         for diff, i, rgb in changes:
-                            q_rgb = (rgb[0] & 0xF8, rgb[1] & 0xF8, rgb[2] & 0xF8)
+                            step = 1 if max(rgb) < 64 else (4 if max(rgb) < 128 else 8)
+                            q_rgb = tuple(min(255, int(round(c / step)) * step) for c in rgb)
                             color_groups[q_rgb].append((i, rgb))
 
                         sent_count = 0
@@ -751,7 +767,7 @@ async def run_strip_bridge():
                                     mask = 0x7FFF
                                 else:
                                     mask |= (1 << i)
-                                prev_pixels[i] = actual_rgb
+                                prev_pixels[i] = q_rgb               # what the strip really shows
 
                             await write_ble_packet(client, build_segment_color_packet(q_rgb[0], q_rgb[1], q_rgb[2], mask))
                             sent_count += 1

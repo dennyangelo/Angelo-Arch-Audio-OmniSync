@@ -1258,6 +1258,11 @@ class DynamicPreset(Preset):
         speed = max(0.25, min(3.0, getattr(ctx, "speed", 1.0)))
         bpm = max(60.0, min(200.0, round(self.tempo_now * 128, 1)))
         beats_now = t / (60.0 / bpm)
+        grid_now = self.shared_grid(time.time())
+        b_ = (t - grid_now[0]) / max(0.2, grid_now[1]) if grid_now else beats_now
+        frac_ = b_ - math.floor(b_)
+        k_ = min(1.0, frac_ / 0.6)
+        beat_steps = math.floor(b_) + k_ * k_ * (3 - 2 * k_)    # same beat-stepping as the Govee
         loud = getattr(self, "loud_now", 1.0)
 
         def lerp(a, b, k):
@@ -1269,7 +1274,7 @@ class DynamicPreset(Preset):
             return tuple(x * f for x in c)
 
         def roll(cycle, per_beat, spread):
-            pos = (beats_now * per_beat * speed + z * spread) % len(cycle)
+            pos = (beat_steps * per_beat * speed + z * spread) % len(cycle)
             a, b = cycle[int(pos) % len(cycle)], cycle[(int(pos) + 1) % len(cycle)]
             k = pos % 1.0
             return lerp(a, b, k * k * (3 - 2 * k))
