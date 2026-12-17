@@ -392,7 +392,10 @@ class DynamicPreset(Preset):
         BPM for EXTREME; 50% = only on really hard parts."""
         d = max(0.25, min(4.0, getattr(ctx, "detect", 1.0)))
         enter_bpm = max(110.0, min(175.0, self.EXTREME_ENTER_BPM - 15.0 * (d - 1.0)))
+        extreme_energy = max(0.45, min(0.9, 0.75 - 0.12 * (d - 1.0)))
         return {
+            "extreme_energy": extreme_energy,          # how loud (vs this song's loud parts) for rainbow
+            "extreme_exit_energy": extreme_energy - 0.17,
             "leave_calm_activity": min(0.95, self.LEAVE_CALM_ACTIVITY / d),
             "drums_hold": 2.0 * d,     # one missed / irregular kick doesn't drop the beat
             "calm_seconds": self.SECONDS_WITHOUT_KICKS_FOR_CALM * d,
@@ -455,13 +458,16 @@ class DynamicPreset(Preset):
                 self.extreme = False            # soft part with kicks = pulse in your color, never EXTREME
             elif self.drop_hit and (not beats.bpm or self.tempo_now * 128 >= t["enter_bpm"]):
                 self.extreme, self.extreme_last_hot = True, now   # the drop: straight into EXTREME
-            elif not self.calm and (fast or kick_run or climax_level >= 0.55):
+            elif not self.calm and ((fast or kick_run or climax_level >= 0.55) and beats.energy >= t["extreme_energy"]
+                                    or (beats.scene == "max" and self.drums)):
+                # Rainbow trippy = kicks AND the loud part of the song. Same kicks at half loudness
+                # (intro, build-up, second verse) stay on your color + white gradient (groove).
                 self.extreme, self.extreme_last_hot = True, now
             elif self.extreme:
                 still_fast = sure and kicking and self.tempo_now * 128 >= t["exit_bpm"]
                 still_running = (beats.recent_kicks >= t["run_exit_kicks"]
                                  and beats.activity >= t["run_exit_activity"])
-                if still_fast or still_running:
+                if (still_fast or still_running) and beats.energy >= t["extreme_exit_energy"]:
                     self.extreme_last_hot = now
                 elif now - self.extreme_last_hot >= self.EXTREME_HOLD_SECONDS:
                     self.extreme = False
@@ -684,18 +690,36 @@ class DynamicPreset(Preset):
         hardstyle bass below 100 Hz doesn't keep it full (= a static white keyboard)."""
         return round(1.0 - 0.3 * min(1.0, self.white / 0.85), 2)
 
+    def kick_white_gradient(self, ctx):
+        """Logo/top LEDs + mouse in EXTREME: white where the kick bar starts, through your color into
+        the trippy rainbow where it reaches. A kick lights all LEDs in rainbow colors and, as the
+        flash fades back to its start, the colors ease into white."""
+        rainbow = self.RAINBOW if self.movement_variant % 2 == 0 else self.RAINBOW[::-1]
+        stops = ["#ffffff", "#ffffff", self.whiten_hex(ctx.hex_mid, 0.6), ctx.hex_mid]
+        for c in rainbow[:5]:
+            stops += [c, ctx.hex_mid]
+        step = 100 / (len(stops) - 1)
+        return "linear-gradient(90deg, " + ", ".join(f"{c} {round(i * step, 1)}%" for i, c in enumerate(stops)) + ")"
+
+    @staticmethod
+    def whiten_hex(h, amount):
+        r, g, b = (int(h[i:i + 2], 16) for i in (1, 3, 5))
+        r, g, b = (round(c + (255 - c) * amount) for c in (r, g, b))
+        return f"#{r:02x}{g:02x}{b:02x}"
+
     def kick_flash(self, ctx, role, common, tempo_mult, drop):
         """G logo + top LEDs and the mouse: the same flash at the same moment, on the KICK band
         (< 100 Hz) only, mirrored so a kick fills all LEDs, short so every kick stands apart."""
         cfg = dict(common)
         cfg.update({
-            "gradient": self.whiten(self.extreme_gradient(ctx), self.white) if drop else self.gradient(ctx),
+            "gradient": self.whiten(self.kick_white_gradient(ctx), self.white) if drop else self.gradient(ctx),
             "frequency_range": "Beat",
             "multiplier": self.gate_level(),
             "mirror": True,
             "blur": 0.0,
-            "decay": self.flash_decay(tempo_mult, ctx.speed, 0.15 if drop else 0.2),
-            "gradient_roll": self.rainbow_roll(ctx),
+            # EXTREME: a longer, eased tail (exponential fade) so you SEE the colors melt into white
+            "decay": self.flash_decay(tempo_mult, ctx.speed, 0.32 if drop else 0.2),
+            "gradient_roll": 0 if drop else self.rainbow_roll(ctx),   # keep white at the start of the bar
         })
         if role == "mouse":
             cfg["background_color"], cfg["background_brightness"] = ("#ffffff", 0.0) if drop else \
@@ -832,30 +856,38 @@ class DynamicPreset(Preset):
                 self.fade = None
         # Absolute max: EXTREME melts into white (in place: gradient + background brightness).
         # Step per KICK, so the white builds up with the beat (and without kicks it doesn't move).
-        if kick_onset and self.white != self.white_target:
-            step = self.WHITE_STEP if self.white_target > self.white else -self.WHITE_STEP
-            self.white = min(self.white_target, self.white + step) if step > 0 else max(self.white_target, self.white + step)
-            if self.white >= 0.75 and self.white_pushed < 0.75:
-                self.white_reached = now
-            if step < 0 and self.white < 0.75 <= self.white_pushed:
-                self.white_cooldown_until = now + self.WHITE_COOLDOWN
+        step = 0.0
+        if self.white_target > self.white and kick_onset:
+            step = self.WHITE_STEP                  # into white: kick by kick
+            self.white = min(self.white_target, self.white + step)
+        elif self.white_target < self.white:
+            # back to the colors: a smooth ease over ~3 s (fast at first, gently landing)
+            step = -max(0.004, (self.white - self.white_target) * 0.03)   # 35 fps -> ~3.5 s
+            self.white = max(self.white_target, self.white + step)
+        white_phase = getattr(self, "white_phase", False)
+        if self.white >= 0.75 and not white_phase:
+            self.white_phase, self.white_reached = True, now
+            ctx.logger.info("dynamic: ABSOLUTE MAX -> white-out")
+        elif self.white < 0.75 and white_phase:
+            self.white_phase = False
+            self.white_cooldown_until = now + self.WHITE_COOLDOWN
+            ctx.logger.info("dynamic: back from white (easing into the trippy colors)")
         if self.stage != self.STAGE_DROP and self.white > 0:
             self.white = 0.0                    # left the drop: next drop starts trippy again
         settle = self.white_target == 0.0 and self.white < 0.02 and self.white_pushed > 0.0
-        if self.stage == self.STAGE_DROP and (abs(self.white - self.white_pushed) >= 0.08 or settle):
+        if self.stage == self.STAGE_DROP and (abs(self.white - self.white_pushed) >= 0.05 or settle):
             if self.white < 0.02:
                 self.white = 0.0
             for vid in self.driven_virtuals(ctx):
                 role = self.role(ctx, vid)
-                patch = {"gradient": self.whiten(self.extreme_gradient(ctx), self.white)}
+                base = self.kick_white_gradient(ctx) if role in ("logo", "mouse") else self.extreme_gradient(ctx)
+                patch = {"gradient": self.whiten(base, self.white)}
                 if role in ("keyboard", "tv"):
                     patch["decay"] = self.extreme_decay(ctx)
                     patch["multiplier"] = self.extreme_multiplier()
                 if role in ("keyboard", "tv"):
                     patch["background_brightness"] = round(self.WHITE_BACKGROUND * self.white, 2)
                 ctx.push(vid, "blade_power_plus", patch)
-            if (self.white >= 0.75) != (self.white_pushed >= 0.75):
-                ctx.logger.info("dynamic: %s", "ABSOLUTE MAX -> white-out" if self.white >= 0.75 else "back from white")
             self.white_pushed = self.white
         gate = self.gate_level()
         if gate != self.gate_pushed and self.stage != self.STAGE_CALM:
