@@ -1,11 +1,17 @@
 [Unit]
 Description=OpenRGB SDK Server
+# OpenRGB needs a screen (Qt): started with the desktop, not at boot. With lingering on,
+# default.target runs before you log in and OpenRGB crashed there ("could not connect to display").
 After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=10
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/openrgb --server --startminimized
 Restart=on-failure
+RestartSec=3
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

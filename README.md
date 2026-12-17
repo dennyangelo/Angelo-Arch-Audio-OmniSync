@@ -208,7 +208,7 @@ PipeWire null sink: LedFx_Bus  ──►  active output (any device from devices
 
 * **LedFx_Bus is created automatically:** permanently by `install.sh` (`~/.config/pipewire/pipewire.conf.d/99-ledfx-bus.conf`) and on the fly by `angelo` if it's missing. `angelo` links the bus to the output you picked; `scripts/route_yt_bus.sh --watch` keeps new streams (browser, YouTube Music, …) routed into it.
 * **Fast switching:** a healthy LedFx is reused (~0.5 s). LedFx is restarted from the golden config when it isn't running, when OpenRGB had to be restarted, when it lost its audio input, or with `--restart`.
-* **Single OpenRGB instance:** `openrgb.service` (`systemd --user`) runs the SDK server on port `6742`. The duplicate `~/.config/autostart/OpenRGB.desktop` entry is removed so OpenRGB doesn't scan devices twice (`0..5`).
+* **Single OpenRGB instance:** `openrgb.service` (`systemd --user`) runs the SDK server on port `6742`. The duplicate `~/.config/autostart/OpenRGB.desktop` entry is removed so OpenRGB doesn't scan devices twice (`0..5`). The service starts with your desktop (`graphical-session.target`), not at boot: OpenRGB needs a screen and crashed when it started before login.
 * **Auto-recovery:** If a USB device is replugged or port `6742` stops responding, `angelo` restarts OpenRGB cleanly, waits until `6742` is listening, and writes the live OpenRGB IDs into `~/.ledfx/config.json`.
 * **Golden config:** `~/.ledfx/config.json.golden` is restored whenever LedFx (re)starts so broken sessions don't stick around.
 * **Logs:** every part logs to `~/.cache/angelo/logs/<name>.log` (`angelo logs`, `angelo status` shows recent errors).
@@ -234,7 +234,7 @@ PipeWire null sink: LedFx_Bus  ──►  active output (any device from devices
 | `config/ledfx_stock.json` | Base LedFx effect per virtual |
 | `plugins/dennyangelo.py` | Custom LedFx effect plugin |
 | `systemd/openrgb.service` | `systemd --user` unit for OpenRGB SDK server (`6742`) |
-| `systemd/ledfx.service` | `systemd --user` unit for LedFx |
+| `systemd/ledfx.service` | Optional `systemd --user` unit for a standalone LedFx (port 8000); not enabled, because `angelo` starts LedFx itself |
 | `autostart/OpenRGB.desktop` | Backup copy of the removed duplicate autostart entry |
 
 **Only the keyboard's top buttons light up?** OpenRGB can number the devices differently after a reboot, so the keyboard gets the mouse's few LEDs. Every `angelo` start now waits until OpenRGB has detected keyboard + mouse and corrects the numbers in LedFx by itself.

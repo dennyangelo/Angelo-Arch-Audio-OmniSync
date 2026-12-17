@@ -164,5 +164,8 @@ cp -u "$REPO_DIR/systemd/openrgb.service" ~/.config/systemd/user/openrgb.service
 cp -u "$REPO_DIR/systemd/ledfx.service" ~/.config/systemd/user/ledfx.service 2>/dev/null || true
 rm -f ~/.config/autostart/OpenRGB.desktop
 systemctl --user daemon-reload
-systemctl --user enable --now openrgb.service 2>/dev/null || true
-systemctl --user enable ledfx.service 2>/dev/null || true
+# 'reenable' also drops an old default.target link (that started OpenRGB before the desktop: crash)
+systemctl --user reenable openrgb.service 2>/dev/null || true
+systemctl --user start openrgb.service 2>/dev/null || true
+# not enabled: 'angelo' starts LedFx itself (port 8888), and this unit would pull OpenRGB in too early
+systemctl --user disable ledfx.service 2>/dev/null || true
