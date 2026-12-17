@@ -177,6 +177,7 @@ class StageFx:
         self.strobe_rgb = None
         self.live_at = -10.0         # last live state from the director (UDP, every frame change)
         self.bri = 1.0               # the desk's transition brightness (fade dips between stages)
+        self.loud = 1.0              # real loudness 0 (silence) .. 1 (as loud as the song gets)
         self.last_fire = -10.0
         self.desk_strobes = []       # [(t, level)] white strobes together with keyboard + mouse
         self.rise = None             # (at, on, depth, riser): build-up on/off with the keyboard
@@ -211,6 +212,7 @@ class StageFx:
                 self.white = float(msg.get("white", 0.0))
                 self.bpm = max(60.0, min(200.0, float(msg.get("bpm", 128.0))))
                 self.bri = max(0.0, min(1.0, float(msg.get("bri", 1.0))))
+                self.loud += (max(0.0, min(1.0, float(msg.get("loud", 1.0)))) - self.loud) * 0.3
                 continue
             if ev == "strobe":
                 self.desk_strobes.append((float(msg.get("t", now)), float(msg.get("level", 1.0))))
@@ -327,24 +329,27 @@ class StageFx:
             # idle: never static. A slow light wave travels over the strip (zones fade from almost
             # dark up to bright and back = moving opacity), a second one the other way, the color
             # drifting dark -> your color -> light, and the whole strip breathing with the music.
-            breath = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 7.0)
+            # calm: your color, slowly breathing, one gentle wave drifting by. The opacity follows
+            # the real loudness: silence = a dim glow, never white; no light/white mixing here.
+            loud = self.loud
+            breath = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 12.0)
             for z in range(5):
-                a = max(0.0, math.sin(now * 2 * math.pi / 5.0 - z * 0.9)) ** 2          # wave ->
-                b = max(0.0, math.sin(now * 2 * math.pi / 8.5 + z * 1.1 + 1.0)) ** 2    # wave <-
-                light_up = min(1.0, 0.75 * a + 0.5 * b)
-                tone = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 11.0 + z * 0.6)
-                c = lerp_color(lerp_color(dark, mid, 0.6 + 0.4 * tone), light, 0.35 * a)
-                zones[z] = scale(c, 0.06 + 0.5 * light_up + 0.12 * breath + 0.12 * bass)
+                wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 16.0 - z * 0.6)       # slow drift ->
+                tone = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 20.0 + z * 0.5)
+                c = lerp_color(dark, mid, 0.65 + 0.35 * tone)
+                zones[z] = scale(c, 0.05 + (0.18 + 0.12 * wave + 0.08 * breath + 0.1 * bass) * min(1.0, loud * 1.3))
         elif st == "pulse":
             # every kick blooms softly from the center out (lag = the outer zones follow)
             drift = [0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.9) for z in range(5)]
             base = [scale(mid, 0.07 + 0.12 * d + 0.08 * bass) for d in drift]   # dim, slowly moving
             bloom = [lag * 0.6, max(k * 0.6, lag * 0.85), k, max(k * 0.6, lag * 0.85), lag * 0.6]
-            zones = [lerp_color(base[z], lerp_color(mid, light, 0.4), bloom[z]) for z in range(5)]
+            top = scale(lerp_color(mid, light, 0.3), 0.45 + 0.55 * min(1.0, self.loud * 1.2))
+            zones = [lerp_color(base[z], top, bloom[z]) for z in range(5)]
         elif st in ("groove", "build"):
             # your color + white flowing over the strip, gently brighter on every kick
             level = 0.06 + 0.86 * k * max(0.7, self.flash_level) + 0.08 * bass      # off -> ON on the kick
-            zones = [scale(c, level) for c in roll([mid, light, WHITE, light, mid, dark], 1.0, 0.8)]
+            peak = WHITE if self.loud >= 0.85 else lerp_color(light, mid, 0.3)   # white = max power only
+            zones = [scale(c, level) for c in roll([mid, light, peak, light, mid, dark], 1.0, 0.8)]
         elif st == "synth":
             zones = [scale(c, 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2
                            + 0.2 * bass + 0.3 * k)
@@ -370,7 +375,7 @@ class StageFx:
             self._kind = "rise"
             _at, on, depth, riser = self.rise
             if on:
-                c = lerp_color(lerp_color(mid, light, 0.5), WHITE, 0.6 * riser)
+                c = lerp_color(lerp_color(mid, light, 0.4), WHITE, 0.7 * max(0.0, riser - 0.5) * 2)
                 zones = [lerp_color(z, c, 0.5 + 0.4 * riser) for z in zones]
                 full = [tuple(min(255, int(c * 255 / max(1, max(z)))) for c in z) for z in zones]
                 zones = [scale(z, (0.55 + 0.45 * riser) * bri) for z in full]

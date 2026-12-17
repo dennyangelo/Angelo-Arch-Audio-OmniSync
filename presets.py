@@ -250,7 +250,8 @@ class Preset:
             return (h0 + dh * k) % 256, s0 + (s_ - s0) * k, b0 + (b - b0) * k
 
         # Slow sway of the hue around your color in the calmer modes (a little back and forth).
-        sway = 14 * math.sin(now * 2 * math.pi / 9.0)
+        sway = 6 * math.sin(now * 2 * math.pi / 14.0)
+        loud = self.real_loudness(ctx) if hasattr(self, "real_loudness") else 1.0
 
         rank = {"idle": 0, "synth": 0, "pulse": 1, "kicks": 2, "rise": 2.5, "flash": 3}
         if mode != st.get("mode"):
@@ -276,7 +277,7 @@ class Preset:
                 on = idx % 2 == 0 or length < 0.12           # too fast for on/off: flashes only
                 if on:
                     st["rise_n"] = st.get("rise_n", 0) + 1
-                    whiter = sat * (1.0 - 0.75 * riser) * (0.6 if st["rise_n"] % 2 else 1.0)
+                    whiter = sat * (1.0 - 0.75 * max(0.0, riser - 0.5) * 2) * (0.75 if st["rise_n"] % 2 else 1.0)
                     bri = 140 + 115 * riser
                     send(hue, whiter, bri * dim, delta=(8, 30, 0), speed=255)
                     self.share_kick(now + tv.LATENCY, (hue % 256) / 255, whiter / 255, bri / 255, "flash")
@@ -288,13 +289,14 @@ class Preset:
             gap = 0.2 if st.get("ease") else 0.5             # gliding: 5 small steps/s, else 2/s
             if now - st.get("idle_sent", 0.0) >= gap:
                 st["idle_sent"] = now
-                level = round((70 + 130 * st["level"]) / 10) * 10
+                # opacity follows the real loudness: silence = a low glow, never bright/white
+                level = round((25 + (45 + 110 * st["level"]) * min(1.0, loud * 1.3)) / 10) * 10
                 if mode == "synth":                          # melody: the TV's own drift, wider + colorful
                     h_, s_, b_ = eased(hue + sway * 2, sat, level * dim)
-                    send(h_, s_, b_, delta=(40, 60, round(60 * dim)), speed=110)
+                    send(h_, s_, b_, delta=(30, 40, round(40 * dim)), speed=70)
                 else:
                     h_, s_, b_ = eased(hue + sway, sat, level * dim)
-                    send(h_, s_, b_, delta=(14, 30, round(50 * dim)), speed=40)
+                    send(h_, s_, b_, delta=(8, 20, round(25 * dim)), speed=20)   # calm: barely moving
             return
 
         # Bass-driven: every kick a flash as bright as the bass is strong, then the light eases
@@ -364,10 +366,11 @@ class Preset:
                 if st["index"] % 2:
                     r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
                 f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
-                f_sat = 0.0 if st["index"] % 4 == 3 else f_sat * 0.8     # white punch every 4th
+                f_sat = 0.0 if st["index"] % 4 == 3 and loud >= 0.85 else f_sat * 0.85   # white punch only at full power
                 st["flash_color"] = (f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white))
             elif mode == "kicks":
-                st["flash_color"] = (hue, sat * (0.55 if st["index"] % 2 else 0.2))   # your color / white
+                # your color, a whiter one every other kick only when it's really loud
+                st["flash_color"] = (hue, sat * (0.55 if st["index"] % 2 and loud >= 0.8 else 0.9))
             else:
                 st["flash_color"] = (hue, sat)
             c_hue, c_sat = st["flash_color"]
@@ -1170,6 +1173,14 @@ class DynamicPreset(Preset):
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
 
+    def real_loudness(self, ctx):
+        """0 = silence ... 1 = as loud as this song gets (real loudness, so silence stays 0 even
+        when the song-relative level drifts). The room lights' opacity follows it."""
+        beats = getattr(ctx, "beats", None)
+        rms = getattr(beats, "_rms_scene", 0.0) if beats is not None else 0.0
+        peak = max(0.01, getattr(self, "music_peak", 0.0))
+        return max(0.0, min(1.0, (rms - 0.002) / peak))
+
     def share_state(self, now):
         """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out
         level and tempo, 5x per second. The bridge renders the same stage on the strip."""
@@ -1178,7 +1189,8 @@ class DynamicPreset(Preset):
             self._live_sent, self._live_at = live, now
             self.share_event({"ev": "state", "t": now, "stage": self.stage, "white": round(self.white, 3),
                               "bpm": round(self.tempo_now * 128, 1), "bri": round(live[2], 2),
-                              "riser": round(getattr(self, "riser", 0.0), 2)})
+                              "riser": round(getattr(self, "riser", 0.0), 2),
+                              "loud": round(getattr(self, "loud_now", 1.0), 2)})
         if now - getattr(self, "_state_written", 0.0) < 0.2:
             return
         self._state_written = now
@@ -1531,6 +1543,7 @@ class DynamicPreset(Preset):
         if self.riser_since is not None and tv_mode != "flash":
             tv_mode = "rise"          # build-up: the TV strobes along on the accelerating grid
         self.tv_fade_tau = self.tv_fade_tau_for(shown)
+        self.loud_now = self.real_loudness(ctx)
         self.share_state(now)
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         self.desk_strobe(ctx, kick_onset, now)
