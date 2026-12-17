@@ -11,6 +11,7 @@ after a desk device shows up again. 'angelo fix' runs repair() by hand.
 
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -94,7 +95,8 @@ def wait_for_devices(seconds, stable=1.0):
 
 def wrong_ids():
     """{LedFx device: (its number in LedFx, the live OpenRGB number)} for every device LedFx sends
-    to the wrong place (e.g. keyboard and mouse swapped after a reboot)."""
+    to the wrong place (e.g. keyboard and mouse swapped after a reboot). Never PUT a new openrgb_id
+    to a running LedFx: its config then looks right here while the colors still go wrong."""
     ids = live_ids()
     devices = ledfx_request("GET", "/devices", timeout=2).get("devices", {})
     return {dev_id: (devices[dev_id]["config"].get("openrgb_id"), idx) for dev_id, idx in ids.items()
@@ -137,6 +139,13 @@ def repair(log, restart=True):
     except Exception as exc:  # noqa: BLE001 - LedFx down: nothing to repair now
         log.warning("rgb repair: LedFx not reachable (%s)", exc)
         return []
+    moved = {d: i for d, i in ids.items() if devices.get(d, {}).get("type") == "openrgb"
+             and devices[d]["config"].get("openrgb_id") != i}
+    if moved:
+        # LedFx reads openrgb_id only when it starts: a PUT changes its config but NOT where the
+        # colors go (keyboard keeps getting the mouse's 8 LEDs). So restart LedFx via a normal start.
+        log.warning("rgb repair: OpenRGB numbers changed %s: restarting LedFx", moved)
+        return list(moved) if _restart_angelo(log) else []
     golden = _golden_segments()
     fixed = []
     for dev_id, new_idx in ids.items():
@@ -168,6 +177,20 @@ def repair(log, restart=True):
         fixed.append(dev_id)
     _save_ids(ids, log)
     return fixed
+
+
+def _restart_angelo(log):
+    """Your last 'angelo ...' again, on its own (it also stops the director this may run in). The
+    start sees the changed numbers and gives LedFx a fresh start with the right ones."""
+    try:
+        words = json.loads((Path.home() / ".cache" / "angelo" / "last_start.json").read_text())["words"]
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "angelo.py"), *words],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return True
+    except (OSError, ValueError, KeyError) as exc:
+        log.error("rgb repair: could not restart the lights, run your angelo command again (%s)", exc)
+        return False
 
 
 def _golden_segments():

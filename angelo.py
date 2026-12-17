@@ -864,18 +864,19 @@ def ensure_openrgb_server():
     return True
 
 
-def fix_swapped_desk_devices():
+def desk_devices_swapped():
     """OpenRGB can number the devices differently after a reboot; a running LedFx then sends the
-    mouse's few LEDs to the keyboard (only its top buttons light up). Checked on every start."""
-    from rgb_repair import repair, wrong_ids
+    mouse's few LEDs to the keyboard (only its top buttons light up). LedFx reads the numbers only
+    when it starts, so True = LedFx needs a fresh start. Checked on every start."""
+    from rgb_repair import wrong_ids
     try:
         wrong = wrong_ids()
-        if wrong:
-            log.warning("LedFx had the wrong OpenRGB numbers %s: reconnecting", wrong)
-            say("   Keyboard / mouse were mixed up in LedFx: reconnecting them.")
-            repair(log, restart=False)
-    except Exception as exc:  # noqa: BLE001 - the lights start anyway ('angelo fix' is the fallback)
+    except Exception as exc:  # noqa: BLE001 - the lights start anyway
         log.warning("OpenRGB number check failed: %s", exc)
+        return False
+    if wrong:
+        log.warning("LedFx has the wrong OpenRGB numbers %s: restarting LedFx", wrong)
+    return bool(wrong)
 
 
 def sync_openrgb_device_ids():
@@ -1159,10 +1160,12 @@ def _command_start(req, settings, wait_lights=False):
         say("   OpenRGB was restarted, so LedFx restarts too.")
         stop_light_processes(stop_ledfx=True)
         keep_ledfx = False
+    if keep_ledfx and desk_devices_swapped():
+        say("   Keyboard / mouse are mixed up in LedFx, so LedFx restarts.")
+        stop_light_processes(stop_ledfx=True)
+        keep_ledfx = False
     if not keep_ledfx:
         start_ledfx_fresh()  # boots in the background while we route audio
-    else:
-        fix_swapped_desk_devices()
 
     needs_bluetooth = req.device.type == "bluetooth" or (not req.noleds and not req.nogovee
                                                           and settings.getboolean("govee", "enabled"))
