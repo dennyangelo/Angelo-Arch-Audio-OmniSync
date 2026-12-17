@@ -248,9 +248,10 @@ def shimmer_line(line, y, t, final=False):
 class LoadingScreen:
     FPS = 14
 
-    def __init__(self):
-        self.logo = fitting_logo()
-        self.rows_max = max(4, shutil.get_terminal_size((100, 40)).lines - len(self.logo) - 3)
+    def __init__(self, steps=True, min_seconds=0.0):
+        self.steps, self.min_seconds = steps, min_seconds                   # startup: steps with checks; else plain lines (status)
+        self.logo = fitting_logo(rows_free=4)
+        self.rows_max = max(1, shutil.get_terminal_size((100, 40)).lines - len(self.logo) - 3)
         self.lines, self.lock = [], threading.Lock()
         self.stop_event, self.drawn, self.t0 = threading.Event(), 0, time.monotonic()
 
@@ -261,6 +262,9 @@ class LoadingScreen:
     def status_rows(self, t, final):
         with self.lock:
             lines = list(self.lines)
+        if not self.steps:
+            rows = [style_line(line) for line in lines]
+            return rows if final else rows[-self.rows_max:]
         steps = [i for i, line in enumerate(lines) if re.match(r"^\d+\.\s", line)]
         busy = None if final or not steps or any(l.startswith("Ready") for l in lines) else steps[-1]
         dots = "." * (1 + int(t * 3) % 3)
@@ -276,7 +280,7 @@ class LoadingScreen:
                 rows.append(f"  {YELLOW(line)}")
             else:
                 rows.append(f"    {SOFT(line.strip())}" if line.strip() else "")
-        return rows[-self.rows_max:]
+        return rows if final else rows[-self.rows_max:]
 
     def draw(self, final=False):
         t = time.monotonic() - self.t0
@@ -305,11 +309,18 @@ class LoadingScreen:
 
     def __exit__(self, *exc):
         global ACTIVE_SCREEN
+        rest = self.min_seconds - (time.monotonic() - self.t0)
+        if rest > 0 and exc[0] is None:
+            time.sleep(rest)                 # let the logo show for a moment
         self.stop_event.set()
         self.thread.join(timeout=1.0)
         ACTIVE_SCREEN = None
-        self.draw(final=True)
-        sys.stdout.write("\033[?25h")
+        # done loading: the logo disappears, only the (complete) list of steps stays
+        out = [f"\033[{self.drawn}F"] if self.drawn else []
+        out.append("\033[J")
+        out += [row + "\n" for row in self.status_rows(time.monotonic() - self.t0, final=True)]
+        out.append("\033[?25h")
+        sys.stdout.write("".join(out))
         sys.stdout.flush()
         return False
 
@@ -1295,10 +1306,16 @@ def command_off(settings):
 
 
 def command_status(settings):
+    if ACTIVE_SCREEN is None and COLOR_OUT and sys.stdin.isatty():
+        with LoadingScreen(steps=False, min_seconds=1.2):
+            return _command_status(settings)
+    return _command_status(settings)
+
+
+def _command_status(settings):
     def state(ok):
         return "running" if ok else "not running"
 
-    banner()
     say(f"LedFx       : {'up on 127.0.0.1:8888' if ledfx_is_up() else 'not reachable'}")
     say(f"OpenRGB     : {'listening on ' + str(OPENRGB_PORT) if openrgb_port_open() else 'not listening'}")
     say(f"FX director : {state(process_running('fx_director.py'))}")
