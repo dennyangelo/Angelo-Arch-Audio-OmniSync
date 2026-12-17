@@ -1356,14 +1356,22 @@ class DynamicPreset(Preset):
         if beats is None:
             return
         e = beats.energy
+        # REAL loudness (not relative to the song's loud part: that reference fades in silence,
+        # which made silence/noise look like a slow build-up)
+        rms = getattr(beats, "_rms_scene", 0.0)
+        self.music_peak = max(rms, getattr(self, "music_peak", 0.0) * 0.99995)   # forgets in ~5 min
+        playing = rms >= max(0.004, 0.2 * self.music_peak) and beats.levels.get("active", True) \
+            if hasattr(beats, "levels") else rms >= 0.004
         if not self.energy_hist or now - self.energy_hist[-1][0] >= 0.1:
-            self.energy_hist.append((now, e))
+            self.energy_hist.append((now, rms))
             self.energy_hist = [x for x in self.energy_hist if now - x[0] <= 8.0]
         past = [v for t, v in self.energy_hist if now - t <= 6.0]
         ago = [v for t, v in self.energy_hist if 1.6 <= now - t <= 2.4]
         last_s = [v for t, v in self.energy_hist if 0.8 <= now - t <= 1.2]
-        jump = bool(last_s) and e - min(last_s) >= 0.15     # a sudden jump = the drop itself, not a build
-        rising = (past and ago and not jump and e < 0.95 and e >= 0.35 and e - min(past) >= 0.14 and e - sum(ago) / len(ago) >= 0.03
+        jump = bool(last_s) and rms >= 1.5 * max(1e-4, min(last_s))   # sudden jump = the drop itself
+        avg_ago = sum(ago) / len(ago) if ago else rms
+        rising = (playing and past and ago and not jump and e < 0.95 and e >= 0.35
+                  and rms >= 1.35 * max(1e-4, min(past)) and rms >= 1.06 * avg_ago
                   and not (beats.scene == "max" and beats.kicks_regular))
         climbing = rising or (self.building and not self.calm)      # tempo build-up counts too
         if self.extreme or self.stage == self.STAGE_DROP:
@@ -1374,19 +1382,23 @@ class DynamicPreset(Preset):
             if climbing:
                 self.rise_start = getattr(self, "rise_start", None) or now
                 if now - self.rise_start >= self.RISER_MIN_SECONDS:
-                    self.riser_since, self.riser_peak, self.riser_e0 = now, e, min(past) if past else e
+                    self.riser_since, self.riser_peak, self.riser_e0 = now, e, max(0.0, e - 0.1)
                     self.riser_anchor, self.riser_sub = now, 0
+                    self.riser_grow_at = now
                     ctx.logger.info("dynamic: build-up detected (energy %.2f) -> accelerating strobe", e)
             else:
                 self.rise_start = None
             return
         self.riser_peak = max(self.riser_peak, e)
-        falling = e < self.riser_peak - 0.15 or e < 0.3
+        if rms >= 1.03 * avg_ago:
+            self.riser_grow_at = now               # still climbing
+        stalled = now - getattr(self, "riser_grow_at", now) > 2.0   # loud but no longer rising, no drop
+        falling = e < self.riser_peak - 0.15 or e < 0.3 or not playing or stalled
         if falling:
             self.riser_fall = getattr(self, "riser_fall", None) or now
         else:
             self.riser_fall = None
-        if (falling and now - self.riser_fall >= 1.0) or now - self.riser_since > 20.0:
+        if (falling and now - self.riser_fall >= 1.0) or now - self.riser_since > 14.0:
             self.end_riser(ctx, now)           # a short dip inside the build-up doesn't end it
             return
         self.riser_seen = now
