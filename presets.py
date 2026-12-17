@@ -15,6 +15,7 @@ ADDING A PRESET
     It is then usable as:  angelo <name> <device> [color] [--bg]
 """
 
+import math
 import time
 
 from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
@@ -773,13 +774,24 @@ class DynamicPreset(Preset):
 
         cfg = dict(common)
         cfg["gradient_roll"] = self.rainbow_roll(ctx)
-        if role == "keyboard":
+        if role == "keyboard" and build:
             cfg.update({
-                "frequency_range": "Beat" if build else "Bass",
+                "frequency_range": "Beat",
                 "mirror": self.movement_variant != 3,
-                "multiplier": 0.75 if build else 0.57,
+                "multiplier": 0.75,
                 "blur": 2.3,
-                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if build else 0.35),
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22),
+            })
+        elif role == "keyboard":
+            # Groove (your color + white): flowing over the WHOLE keyboard. Kick + bass together,
+            # mirrored so half a bar already reaches both edges, a long soft tail, and the gradient
+            # keeps rolling, so even between the kicks the colors move across all keys.
+            cfg.update({
+                "frequency_range": "Lows (beat+bass)",
+                "mirror": True,
+                "multiplier": 0.85,
+                "blur": 2.6,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.55),
             })
         else:  # tv: 3 LEDs left + 3 right, mirrored so both sides blink together
             cfg.update({
@@ -794,12 +806,20 @@ class DynamicPreset(Preset):
     def driven_virtuals(self, ctx):
         return ctx.desk_virtuals + ([ctx.tv_virtual] if ctx.tv_virtual else [])
 
-    def apply(self, ctx, stage, tempo_mult, climax_level, new_stage=True):
+    # Out of the trippy EXTREME into a slower part: a long, soft landing instead of a cut.
+    LANDING = {"calm": (3.5, "Dissolve", 0.5), "pulse": (2.8, "Dissolve", 0.6),
+               "groove": (2.0, "Dissolve", 0.75), "synth": (2.8, "Dissolve", 0.6)}
+
+    def apply(self, ctx, stage, tempo_mult, climax_level, new_stage=True, came_from=None):
+        landing = self.LANDING.get(stage) if new_stage and came_from == self.STAGE_DROP else None
         if hasattr(ctx, "set_transition"):
-            ctx.set_transition(*self.TRANSITIONS.get(stage, (0.4, "Add")))
+            ctx.set_transition(*(landing[:2] if landing else self.TRANSITIONS.get(stage, (0.4, "Add"))))
         if new_stage and hasattr(ctx, "set_brightness"):
             level, seconds = self.FADE_IN.get(stage, (1.0, 0.0))
-            ctx.set_brightness(level)
+            if landing:
+                seconds, level = landing[0], landing[2]
+            # A smooth dip: brightness eases down to `level` and back up while the effects
+            # crossfade (no sudden jump to the dim level).
             self.fade = (time.time(), level, seconds) if seconds > 0 else None
         for vid in self.driven_virtuals(ctx):
             effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
@@ -850,8 +870,10 @@ class DynamicPreset(Preset):
         if self.fade is not None and hasattr(ctx, "set_brightness"):
             start, level, seconds = self.fade
             progress = min(1.0, (now - start) / seconds)
-            eased = 1.0 - (1.0 - progress) ** 2
-            ctx.set_brightness(level + (1.0 - level) * eased)
+            # 1 -> level -> 1, eased (sine): down fast enough to hide the cut, up slowly
+            dip = math.sin(math.pi * min(1.0, progress * 1.6)) if progress < 0.3125 else \
+                0.5 + 0.5 * math.cos(math.pi * (progress - 0.3125) / 0.6875)
+            ctx.set_brightness(1.0 - (1.0 - level) * dip)
             if progress >= 1.0:
                 self.fade = None
         # Absolute max: EXTREME melts into white (in place: gradient + background brightness).
@@ -968,7 +990,8 @@ class DynamicPreset(Preset):
                 if stage != pushed_stage:
                     self.stage_started = now
                 self.stage = stage
-                self.apply(ctx, stage, tempo_mult, climax_level, new_stage=stage != pushed_stage)
+                self.apply(ctx, stage, tempo_mult, climax_level, new_stage=stage != pushed_stage,
+                           came_from=pushed_stage)
                 extra = {self.STAGE_CALM: " (melody, your color)",
                          self.STAGE_PULSE: " (kicks in your color)",
                          self.STAGE_DROP: " (EXTREME rainbow blinking)",
