@@ -15,12 +15,18 @@ import subprocess
 import threading
 from collections import deque
 
+CHUNK_SAMPLES = 256
+SAMPLE_RATE = 16000
+ENVELOPE_RATE = SAMPLE_RATE / CHUNK_SAMPLES     # 62.5 onset-envelope values per second
+
 
 class AudioLevelMonitor:
     def __init__(self, logger=None, source="LedFx_Bus.monitor"):
         self.logger = logger
         self.source = source
-        self.levels = {"rms": 0.0, "sub_808": 0.0, "kick_punch": 0.0, "mid_high": 0.0, "active": False}
+        self.levels = {"rms": 0.0, "sub_808": 0.0, "kick_punch": 0.0, "mid_high": 0.0, "active": False,
+                       # bass onset strength per 16 ms chunk, last 8 s (for BPM detection)
+                       "onset_env": deque(maxlen=int(ENVELOPE_RATE * 8))}
         self._thread = None
 
     def start(self):
@@ -41,6 +47,8 @@ class AudioLevelMonitor:
             lp_kick = 0.0
             alpha_sub = 0.028
             alpha_kick = 0.068
+            prev_bass = 0.0
+            onset_env = self.levels["onset_env"]
 
             while True:
                 raw = proc.stdout.read(chunk_bytes)
@@ -66,6 +74,9 @@ class AudioLevelMonitor:
                     high_sq += band_high * band_high
 
                 rms = math.sqrt(sum_sq / 256.0)
+                bass = math.log1p(200.0 * (sub_sq + punch_sq) / 256.0)
+                onset_env.append(max(0.0, bass - prev_bass))   # only rising bass energy = kicks
+                prev_bass = bass
                 if rms > 0.0015:
                     self.levels["rms"] = rms
                     self.levels["sub_808"] = math.sqrt(sub_sq / 256.0) * 3.1
@@ -96,6 +107,56 @@ class BeatTracker:
         self.rms_short = 0.0        # loudness, ~0.5 s average
         self.rms_long = 0.0         # loudness, ~6 s average
         self.rising_since = None    # time the loudness started climbing (build-up / riser)
+        self.bpm = 0.0              # measured tempo (autocorrelation), 0 = unknown yet
+        self.bpm_confidence = 0.0   # 0..1, how clearly there is a steady beat
+        self.bpm_history = deque(maxlen=40)   # (time, bpm) of confident estimates, ~20 s
+        self._raw_bpms = deque(maxlen=5)
+        self._next_bpm_time = 0.0
+
+    def estimate_bpm(self, now):
+        """Tempo from the autocorrelation of the bass onset envelope over the last 6 s.
+        Much steadier than kick-to-kick timing; made for 4-on-the-floor (techno, hardstyle, house)."""
+        env = list(self.levels["onset_env"])[-int(ENVELOPE_RATE * 6):]
+        if len(env) < ENVELOPE_RATE * 4:
+            return
+        mean = sum(env) / len(env)
+        env = [v - mean for v in env]
+        energy = sum(v * v for v in env)
+        if energy <= 1e-9:
+            self.bpm_confidence = 0.0
+            return
+        lo, hi = int(ENVELOPE_RATE * 60 / 200), int(ENVELOPE_RATE * 60 / 70) + 1
+        n = len(env)
+        ac = {lag: sum(env[i] * env[i + lag] for i in range(n - lag)) / energy for lag in range(lo - 1, hi + 2)}
+
+        def bpm_of(lag):
+            return 60.0 * ENVELOPE_RATE / lag
+
+        def prior(bpm):  # mild preference for 100-170 BPM
+            return math.exp(-0.5 * (math.log2(bpm / 135.0) / 0.8) ** 2)
+
+        best = max(range(lo, hi + 1), key=lambda lag: ac[lag] * prior(bpm_of(lag)))
+        # parabolic interpolation for sub-frame precision
+        a, b, c = ac[best - 1], ac[best], ac[best + 1]
+        denom = a - 2 * b + c
+        lag = best + (0.5 * (a - c) / denom if denom < 0 else 0.0)
+        bpm = bpm_of(lag)
+        # octave errors: prefer the double tempo if the half lag is (almost) as strong
+        half = int(round(best / 2))
+        if bpm < 100 and half >= lo - 1 and ac.get(half, 0) >= 0.6 * b:
+            bpm *= 2
+        self.bpm_confidence = max(0.0, min(1.0, b / 0.35))
+        if self.bpm_confidence >= 0.4:
+            self._raw_bpms.append(bpm)
+            self.bpm = sorted(self._raw_bpms)[len(self._raw_bpms) // 2]   # median of the last 5
+            self.bpm_history.append((now, self.bpm))
+
+    def bpm_climb(self, now, seconds=8.0):
+        """How much the measured BPM went up within the last `seconds` (0 if it didn't)."""
+        recent = [b for t, b in self.bpm_history if now - t <= seconds]
+        if len(recent) < 4 or not self.bpm:
+            return 0.0
+        return max(0.0, self.bpm - min(recent))
 
     def rising_for(self, now):
         """Seconds the music has been getting louder (0 if it isn't)."""
@@ -161,6 +222,10 @@ class BeatTracker:
             raw_climax = min(1.0, energy_surge * tempo_gate * kick_density_gate)
         else:
             raw_climax = 0.0
+
+        if now >= self._next_bpm_time:
+            self.estimate_bpm(now)
+            self._next_bpm_time = now + 0.5
 
         rate = 0.25 if raw_climax > self.climax_level else 0.09
         self.climax_level += (raw_climax - self.climax_level) * rate

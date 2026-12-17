@@ -216,7 +216,7 @@ class DynamicPreset(Preset):
     KICKS_PER_MOVEMENT_CHANGE = 16      # ~4 bars of four-on-the-floor
     LEDFX_FPS = 60.0
 
-    STAGE_CALM, STAGE_GROOVE, STAGE_BUILD, STAGE_DROP = "calm", "groove", "build", "drop"
+    STAGE_CALM, STAGE_GROOVE, STAGE_BUILD, STAGE_DROP, STAGE_RAVE = "calm", "groove", "build", "drop", "rave"
 
     # Calm parts (no kicks): slow flowing effects in your color, a different one each time.
     CALM_EFFECTS = ["melt", "lava_lamp", "energy2"]
@@ -229,11 +229,16 @@ class DynamicPreset(Preset):
     SLAM_EXIT_KICKS, SLAM_EXIT_ACTIVITY = 2, 0.42     # back to blinking below this...
     SLAM_HOLD_SECONDS = 2.5                           # ...for this long (no jumpy flip-flopping)
 
-    # Build-up: charging animation until the drop.
-    RISE_SECONDS_FOR_BUILD = 1.5   # music getting louder for this long = build-up
+    # Fast music (techno / hardstyle, measured BPM) or a drop: EXTREME FAST full-power strobe.
+    RAVE_ENTER_BPM, RAVE_EXIT_BPM = 138.0, 132.0
+    HARDSTYLE_BPM = 150.0          # from here the strobe goes 1/16
+    RAVE_HOLD_SECONDS = 3.0
+    MIN_BPM_CONFIDENCE = 0.5
+
+    # Build-up: charging animation, only when the measured BPM really climbs.
+    BPM_CLIMB_FOR_BUILD = 6.0      # BPM gained within 8 s
     CHARGE_BEATS = 16              # beats to go from empty to fully charged
     CHARGE_UPDATE_SECONDS = 0.2
-    TEMPO_UP_FOR_BUILD = 0.12      # tempo_mult rise (~15 BPM) that counts as a build-up
 
     def __init__(self):
         self.last_push = 0.0
@@ -247,7 +252,8 @@ class DynamicPreset(Preset):
         self.last_kick_time = 0.0
         self.slam = False
         self.slam_last_hot = 0.0
-        self.tempo_history = []      # (time, tempo_mult) for 'tempo goes up' detection
+        self.rave = False
+        self.rave_last_hot = 0.0
         self.building = False
         self.build_started = 0.0
         self.build_ended = 0.0
@@ -274,38 +280,46 @@ class DynamicPreset(Preset):
                     self.slam_last_hot = now           # sequence still going
                 elif now - self.slam_last_hot >= self.SLAM_HOLD_SECONDS:
                     self.slam = False
-            rising = beats.rising_for(now) >= self.RISE_SECONDS_FOR_BUILD or self.tempo_going_up(beats, now)
+            kicking = (now - self.last_kick_time) < 1.5
+            sure = beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE and beats.bpm > 0
+            # Fast tempo with kicks (techno / hardstyle) -> extreme fast strobe, held a few seconds.
+            if sure and kicking and beats.bpm >= self.RAVE_ENTER_BPM:
+                self.rave, self.rave_last_hot = True, now
+            elif self.rave:
+                if sure and kicking and beats.bpm >= self.RAVE_EXIT_BPM:
+                    self.rave_last_hot = now
+                elif now - self.rave_last_hot >= self.RAVE_HOLD_SECONDS:
+                    self.rave = False
+            climbing = sure and kicking and beats.bpm_climb(now) >= self.BPM_CLIMB_FOR_BUILD
         else:
-            rising = False
+            climbing = False
 
-        if climax_level >= 0.55 or self.slam:
+        if self.rave or climax_level >= 0.55:
             self.building = False
-            return self.STAGE_DROP
-        if climax_level >= 0.35 or rising:
+            return self.STAGE_RAVE
+        if self.building and self.charge_level(ctx, now) >= 1.0:
+            self.building = False
+            self.rave, self.rave_last_hot = True, now      # fully charged -> explode
+            return self.STAGE_RAVE
+        if climbing:
             if not self.building:
                 self.building, self.build_started = True, now
             self.build_ended = now
             return self.STAGE_BUILD
-        if self.building and (now - self.build_ended) < 1.5:
-            return self.STAGE_BUILD          # don't drop out of a build-up on a short dip
+        if self.building and (now - self.build_ended) < 2.0:
+            return self.STAGE_BUILD          # don't drop out of a build-up on a short pause
         self.building = False
+        if self.slam:
+            return self.STAGE_DROP
         return self.STAGE_CALM if self.calm else self.STAGE_GROOVE
 
-    def tempo_going_up(self, beats, now):
-        """Kicks/snares speeding up (typical pre-drop roll): tempo up >= ~15 BPM within 4 s."""
-        self.tempo_history.append((now, beats.tempo_mult))
-        while self.tempo_history and now - self.tempo_history[0][0] > 4.0:
-            self.tempo_history.pop(0)
-        oldest = min(t for _, t in self.tempo_history)
-        return beats.tempo_mult - oldest >= self.TEMPO_UP_FOR_BUILD and beats.recent_kicks >= 2
-
-    def charge_level(self, ctx, tempo_mult, now):
-        """0 -> 1 over CHARGE_BEATS beats of build-up (or faster if the climax is already high)."""
-        beats_elapsed = (now - self.build_started) / (0.468 / max(0.5, tempo_mult))
-        by_time = beats_elapsed / self.CHARGE_BEATS
+    def charge_level(self, ctx, now):
+        """0 -> 1 over CHARGE_BEATS beats of build-up, faster the more the BPM climbs."""
         beats = getattr(ctx, "beats", None)
-        by_climax = (beats.climax_level - 0.35) / 0.2 if beats is not None else 0.0
-        return round(max(0.0, min(1.0, max(by_time, by_climax))), 2)
+        bpm = beats.bpm if beats is not None and beats.bpm else 128.0
+        by_time = (now - self.build_started) / (60.0 / bpm) / self.CHARGE_BEATS
+        by_climb = beats.bpm_climb(now) / 15.0 if beats is not None else 0.0
+        return round(max(0.0, min(1.0, max(by_time, by_climb))), 2)
 
     def charge_fill_gradient(self, ctx, vid, charge):
         """Keyboard fills up left -> right as the build-up charges: lit keys in your color with a
@@ -336,6 +350,33 @@ class DynamicPreset(Preset):
             "gradient": self.charge_fill_gradient(ctx, vid, charge),
             "modulation_speed": round(0.15 + 0.85 * charge * charge, 2),   # pulse faster as it charges
         }
+
+    STROBE_STEPS = ["1/4 (.o. )", "1/8 (◉◡◉ )", "1/16 (◉﹏◉ )", "1/32 (⊙▃⊙ )"]
+
+    def extreme_strobe(self, ctx, common):
+        """The extreme fast strobe: whole device, every flash at full brightness (beat_decay 0),
+        locked to LedFx's beat clock. 1/16 notes for hardstyle tempo, 1/8 for techno."""
+        beats = getattr(ctx, "beats", None)
+        bpm = beats.bpm if beats is not None and beats.bpm else 140.0
+        step = 2 if bpm >= self.HARDSTYLE_BPM else 1
+        if ctx.speed >= 1.5:
+            step += 1
+        elif ctx.speed <= 0.6:
+            step -= 1
+        cfg = {k: v for k, v in common.items() if k != "fix_hues"}
+        cfg.update({
+            "brightness": 1.0,
+            "background_color": "#000000",
+            "background_brightness": 0.0,
+            "strobe_frequency": self.STROBE_STEPS[max(0, min(len(self.STROBE_STEPS) - 1, step))],
+            "strobe_decay": 3.0,          # short, crisp flashes
+            "beat_decay": 0.0,            # FULL POWER: no fading over the beat
+            "strobe_pattern": "****",
+            "blur": 0.0,
+            "mirror": False,
+            "gradient_roll": self.rainbow_roll(ctx),
+        })
+        return "strobe", cfg
 
     def real_strobe_decay_rate(self, tempo_mult, speed, beat_fraction):
         """real_strobe keeps (1 - rate) of the flash per frame: fade to 10% in beat_fraction of a beat."""
@@ -425,6 +466,9 @@ class DynamicPreset(Preset):
         if stage == self.STAGE_CALM:
             return self.calm_effect(ctx, vid, role, common)
 
+        if stage == self.STAGE_RAVE:
+            return self.extreme_strobe(ctx, common)
+
         if role == "logo":
             # G logo + top LEDs: hit straight on the bass (no separate beat clock that can drift),
             # whole 5 LEDs flash in the cycling rainbow, very short so every kick stands apart.
@@ -465,7 +509,7 @@ class DynamicPreset(Preset):
         if build:
             # Charging up: the keyboard (and mouse, logo, TV) fill left -> right over ~16 beats,
             # pulsing faster and faster, until the drop explodes into the full-power strobe.
-            charge = self.charge_level(ctx, tempo_mult, time.time())
+            charge = self.charge_level(ctx, time.time())
             cfg = {
                 "brightness": 1.0,
                 "background_color": "#000000",
@@ -535,6 +579,9 @@ class DynamicPreset(Preset):
         ctx.logger.info("dynamic preset: color %s on %s (tv: %s)", ctx.color_name, ctx.desk_virtuals, ctx.tv_virtual)
 
     def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
+        beats = getattr(ctx, "beats", None)
+        if beats is not None and beats.bpm and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE:
+            tempo_mult = beats.bpm / 128.0     # measured BPM is far steadier than kick timing
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         pushed_stage, pushed_variant = self.pushed_layout
 
@@ -554,18 +601,24 @@ class DynamicPreset(Preset):
                     self.kicks_since_movement_change = 0
                 self.stage = stage
                 self.apply(ctx, stage, tempo_mult, climax_level)
-                extra = f" fx={self.CALM_EFFECTS[self.calm_effect_index]}" if stage == self.STAGE_CALM else (
-                    " (full-keyboard kicks)" if stage == self.STAGE_DROP else "")
+                extra = {self.STAGE_CALM: f" fx={self.CALM_EFFECTS[self.calm_effect_index]}",
+                         self.STAGE_DROP: " (full-keyboard kicks)",
+                         self.STAGE_RAVE: " (EXTREME STROBE)"}.get(stage, "")
                 ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d%s", stage, round(128 * tempo_mult),
                                 self.movement_variant, extra)
                 self.pushed_layout = (stage, self.movement_variant)
                 self.pushed_tempo, self.last_push = tempo_mult, now
             return
 
+        if stage == self.STAGE_RAVE and abs(tempo_mult - self.pushed_tempo) >= 0.08 and since_push >= 2.0:
+            self.apply(ctx, stage, tempo_mult, climax_level)   # 1/8 <-> 1/16 when the BPM crosses 150
+            self.pushed_tempo, self.last_push = tempo_mult, now
+            return
+
         if stage == self.STAGE_BUILD:
             # Charging animation: ramp multiplier / glow / speed in place a few times per second.
             if now - self.last_charge_update >= self.CHARGE_UPDATE_SECONDS:
-                charge = self.charge_level(ctx, tempo_mult, now)
+                charge = self.charge_level(ctx, now)
                 for vid in self.driven_virtuals(ctx):
                     ctx.push(vid, "gradient", self.charge_settings(ctx, vid, charge))
                 self.last_charge_update = now
