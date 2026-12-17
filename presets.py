@@ -196,7 +196,7 @@ class Preset:
         except OSError:
             pass
 
-    def share_kick(self, show_at, hue01, sat01, level01, mode, strobe=False):
+    def share_kick(self, show_at, hue01, sat01, level01, mode, strobe=False, grid=False):
         """Tell the Govee bridge about a TV flash: WHEN it shows (wall clock) and in what color, so
         the strip pulses at the same moment in the same color. One small UDP datagram, no wait."""
         sock = self.__dict__.get("_sync_sock")
@@ -206,7 +206,8 @@ class Preset:
             sock.setblocking(False)
         r, g, b = colorsys.hsv_to_rgb(hue01 % 1.0, max(0.0, min(1.0, sat01)), 1.0)
         msg = {"ev": "kick", "t": round(show_at, 4), "rgb": [round(r * 255), round(g * 255), round(b * 255)],
-               "level": round(max(0.0, min(1.0, level01)), 2), "mode": mode, "strobe": strobe}
+               "level": round(max(0.0, min(1.0, level01)), 2), "mode": mode, "strobe": strobe,
+               "grid": grid}
         try:
             sock.sendto(json.dumps(msg).encode(), self.SYNC_ADDR)
         except OSError:
@@ -314,12 +315,14 @@ class Preset:
         st["kick_bass"] = max(bass_now, st.get("kick_bass", 0.0) * 0.985)
 
         fire = False
+        on_grid = False
         target = beats.next_on_grid(now, 1)
         if target is not None:
             when, step = target
             if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
                 fire, st["fired_for"] = True, when
                 fire_at = when                               # the TV shows it ON the kick
+                on_grid = True
         elif beats.kick_candidate:
             fire = True
             fire_at = now + tv.LATENCY                       # the TV shows it after its delay
@@ -339,7 +342,7 @@ class Preset:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
             send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(30, 40, 0), speed=255)
-            self.share_kick(fire_at, f_hue, f_sat * (1.0 - 0.5 * white), 1.0, mode, strobe=True)
+            self.share_kick(fire_at, f_hue, f_sat * (1.0 - 0.5 * white), 1.0, mode, strobe=True, grid=on_grid)
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
             # color (light) -> on/off strobing on AND between the kicks
@@ -354,7 +357,8 @@ class Preset:
                 _t, (h_, s_, b_) = st["strobe"].pop(0)
                 send(h_, s_, b_)
                 if b_ > 150:                                 # the off-beat white flash: Govee too
-                    self.share_kick(now + tv.LATENCY, (h_ % 256) / 255, s_ / 255, 0.8, mode, strobe=True)
+                    self.share_kick(now + tv.LATENCY, (h_ % 256) / 255, s_ / 255, 0.8, mode, strobe=True,
+                                    grid=True)
             return
 
         if fire:
@@ -377,11 +381,12 @@ class Preset:
             st["last_bri"] = st["kick_level"]
             st["ease"] = None                                # a kick cuts through any glide
             send(c_hue, c_sat, st["kick_level"] * dim, delta=(20 if mode == "flash" else 6, 50, 20), speed=255)
-            self.share_kick(fire_at, (c_hue % 256) / 255, c_sat / 255, st["kick_level"] / 255, mode)
+            self.share_kick(fire_at, (c_hue % 256) / 255, c_sat / 255, st["kick_level"] / 255, mode, grid=on_grid)
             return
 
         # between kicks: decay from the flash towards the bass glow (exponential, ~0.15 s)
-        glow_lo, glow_hi = {"flash": (25, 150), "kicks": (25, 175), "pulse": (45, 150)}[mode]
+        # between the kicks: low, like the Govee strip (off -> ON on the kick), a bit more with bass
+        glow_lo, glow_hi = {"flash": (15, 70), "kicks": (20, 90), "pulse": (35, 120)}[mode]
         glow = glow_lo + (glow_hi - glow_lo) * st["bass"]
         since = now - st.get("kick_t", -10.0)
         level = max(glow, st.get("kick_level", 0) * math.exp(-since / getattr(self, "tv_fade_tau", 0.3)))    # 3 soft steps down
@@ -1320,7 +1325,20 @@ class DynamicPreset(Preset):
                 and ((beats is not None and beats.scene == "max") or self.white > 0.2))
 
     def desk_strobe(self, ctx, kick_onset, now):
-        if not kick_onset or not self.strobe_heavy(ctx):
+        """White strobe on keyboard + mouse + Govee at the loudest parts. With a beat grid the
+        strobes are SCHEDULED on the predicted kicks (and the exact half beat), like the TV: no
+        detection delay, no drift; without one they follow the live kicks."""
+        if not self.strobe_heavy(ctx):
+            return
+        beats = getattr(ctx, "beats", None)
+        target = beats.next_on_grid(now, 1) if beats is not None and hasattr(beats, "next_on_grid") else None
+        if target is not None:
+            when, step = target
+            if when - now <= 0.12 and abs(when - getattr(self, "strobe_sched_for", 0.0)) > step * 0.5:
+                self.strobe_sched_for = when
+                self.schedule_strobes(ctx, now, when, step)
+            return
+        if not kick_onset or now - getattr(self, "strobe_sched_for", 0.0) < 0.6:
             return
         targets = [vid for vid in ctx.desk_virtuals if self.role(ctx, vid) in ("keyboard", "mouse")]
         beat = 0.468 / max(0.5, self.tempo_now)
@@ -1335,6 +1353,19 @@ class DynamicPreset(Preset):
             if targets:
                 self.strobe_at(ctx, targets, at, level)
                 self.strobe_at(ctx, targets, at + self.STROBE_ON, 0.0)
+
+    def schedule_strobes(self, ctx, now, when, beat):
+        targets = [vid for vid in ctx.desk_virtuals if self.role(ctx, vid) in ("keyboard", "mouse")]
+        into = now - self.drop_started
+        level = 1.0 if into >= 3.0 else round(0.55 + 0.15 * into, 2)
+        moments = [when] + ([when + beat / 2] if beat >= 0.36 and into >= 1.5 else [])
+        mono = time.monotonic() - now
+        for i, at in enumerate(moments):
+            self.share_event({"ev": "strobe", "t": at, "level": level, "off_beat": i > 0})
+            if targets:
+                lead = 0.02                              # LedFx -> OpenRGB takes ~20 ms
+                self.strobe_at(ctx, targets, at + mono - lead, level)
+                self.strobe_at(ctx, targets, at + mono - lead + self.STROBE_ON, 0.0)
 
     def strobe_at(self, ctx, targets, at, level):
         self.strobe_patch(ctx, targets, at, None, level)

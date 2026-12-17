@@ -179,6 +179,7 @@ class StageFx:
         self.bri = 1.0               # the desk's transition brightness (fade dips between stages)
         self.loud = 1.0              # real loudness 0 (silence) .. 1 (as loud as the song gets)
         self.last_fire = -10.0
+        self.grid_at = -10.0         # last kick event that sat on the predicted beat grid
         self.desk_strobes = []       # [(t, level)] white strobes together with keyboard + mouse
         self.rise = None             # (at, on, depth, riser): build-up on/off with the keyboard
 
@@ -222,14 +223,22 @@ class StageFx:
                 continue
             if ev == "kick":
                 self.pending.append((float(msg["t"]), tuple(msg.get("rgb", (255, 255, 255))),
-                                     float(msg.get("level", 1.0)), bool(msg.get("strobe"))))
+                                     float(msg.get("level", 1.0)), bool(msg.get("strobe")),
+                                     bool(msg.get("grid"))))
                 self.synced_at = now
         fired = False
         for ev in list(self.pending):
             if now >= ev[0] - SYNC_LATENCY:         # BLE is quicker than the TV: wait for its moment
                 self.pending.remove(ev)
                 if now - ev[0] < 0.25:              # not stale
-                    fired = self.fire(now, ev[1], ev[2]) or fired
+                    if ev[4]:
+                        # on the predicted beat grid: strip + TV + keyboard strobe on the SAME moment
+                        self.grid_at = now
+                        fired = self.fire(now, ev[1], ev[2]) or fired
+                    elif now - self.last_fire < 0.35:
+                        self.flash_rgb, self.flash_level = ev[1], ev[2]   # late TV flash: its color only
+                    else:
+                        fired = self.fire(now, ev[1], ev[2]) or fired
                     if ev[3] and now - self.strobe_at > 0.15:
                         self.strobe_at, self.strobe_rgb = now, ev[1]   # heaviest part: strobe with the TV
         for t, level in list(self.desk_strobes):
@@ -301,7 +310,8 @@ class StageFx:
             # our own kick detector fires RIGHT AWAY (same moment the keyboard flashes); the
             # director's event for the same kick then only brings its color
             self.kick_seen = seq
-            self.fire(now)
+            if now - self.grid_at > 1.2:            # no beat grid running: our own kick, right away
+                self.fire(now)
             if now - self.synced_at > 3.0:
                 self.flash_rgb, self.flash_level = None, 1.0
         self.lag_env += (self.kick_env - self.lag_env) * min(1.0, dt * 9.0)
