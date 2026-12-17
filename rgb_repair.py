@@ -1,8 +1,8 @@
 """Keep the OpenRGB desk devices working when one is unplugged and plugged back in.
 
-OpenRGB (1.1) notices the replugged keyboard/mouse, but lists it as a NEW device (a higher
-number); the old number is a dead handle, so LedFx keeps sending to nothing and the device stays
-dark. repair() points every LedFx OpenRGB device at its live number again, restores the virtuals'
+After a replug OpenRGB (1.1) keeps a dead handle and may list the device twice or in another
+order, so LedFx keeps sending to nothing and the device stays dark. repair() restarts OpenRGB
+(clean list, live handles), reconnects every LedFx OpenRGB device to it, restores the virtuals'
 segments (LedFx resets them when a device is updated) and their active state.
 
 watch() runs in fx_director: it checks /sys/class/hidraw every 2 s and repairs a few seconds
@@ -43,20 +43,74 @@ def openrgb_devices():
 
 
 def live_ids(devices=None):
-    """LedFx device id -> the NEWEST OpenRGB index with a matching name (a replugged device is
-    appended at the end; the older entry with the same name is the dead one)."""
+    """LedFx device id -> OpenRGB index (first match by name: right after a fresh OpenRGB start
+    every device is listed exactly once)."""
     ids = {}
     for idx, name in devices if devices is not None else openrgb_devices():
         low = name.lower()
         for dev_id, words in DEVICE_WORDS.items():
             if any(w in low for w in words):
-                ids[dev_id] = max(idx, ids.get(dev_id, -1))
+                ids.setdefault(dev_id, idx)
     return ids
 
 
-def repair(log):
-    """Point LedFx at the live OpenRGB devices. Returns the list of devices that were fixed."""
-    ids = live_ids()
+def port_open():
+    try:
+        out = subprocess.run(["ss", "-tln"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return f":{OPENRGB_PORT} " in out
+
+
+def openrgb_service_active():
+    """The user's own systemd service (openrgb.service, Restart=on-failure) owns OpenRGB when it
+    runs: killing it just makes systemd start it again, so restart it THROUGH systemd."""
+    try:
+        return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "openrgb.service"],
+                              timeout=4).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def restart_openrgb(log):
+    """Fresh OpenRGB server = live handles for a replugged device. Waits until the device list is
+    complete and stable (this OpenRGB lists every device twice; the first entry is the one used)."""
+    if openrgb_service_active():
+        subprocess.run(["systemctl", "--user", "restart", "openrgb.service"], timeout=20)
+    else:
+        subprocess.run(["pkill", "-9", "-x", "openrgb"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.4)
+        log_path = Path.home() / ".cache" / "angelo" / "logs" / "openrgb.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as out:
+            out.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} start (rgb repair): openrgb --server\n")
+            out.flush()
+            subprocess.Popen(["openrgb", "--server", "--server-port", str(OPENRGB_PORT)],
+                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    deadline = time.time() + 25
+    listed, stable_since = None, None
+    while time.time() < deadline:
+        time.sleep(0.7)
+        if not port_open():
+            continue
+        now_listed = openrgb_devices()
+        if now_listed != listed:
+            listed, stable_since = now_listed, time.time()
+            continue
+        names = " ".join(n.lower() for _i, n in listed)
+        if "keyboard" in names and "g502" in names and time.time() - stable_since >= 2.0:
+            break
+    ids = live_ids(listed or [])
+    log.info("rgb repair: OpenRGB restarted, devices %s", ids)
+    return ids
+
+
+def repair(log, restart=True):
+    """Fresh OpenRGB, then reconnect every LedFx OpenRGB device to it (with the right index),
+    restore the virtuals' segments (LedFx resets them on a device update) and active state.
+    Returns the list of reconnected devices."""
+    ids = restart_openrgb(log) if restart else live_ids()
     if not ids:
         log.warning("rgb repair: OpenRGB lists no devices (is the OpenRGB server running?)")
         return []
@@ -66,37 +120,46 @@ def repair(log):
     except Exception as exc:  # noqa: BLE001 - LedFx down: nothing to repair now
         log.warning("rgb repair: LedFx not reachable (%s)", exc)
         return []
+    golden = _golden_segments()
     fixed = []
     for dev_id, new_idx in ids.items():
         dev = devices.get(dev_id)
         if not dev or dev.get("type") != "openrgb":
             continue
         cfg = dict(dev.get("config", {}))
-        if cfg.get("openrgb_id") == new_idx:
-            continue
-        # remember the virtuals on this device: LedFx resets their segments on a device update
         mine = {vid: v for vid, v in virtuals.items()
                 if any(seg[0] == dev_id for seg in v.get("segments", []))}
         old_idx = cfg.get("openrgb_id")
         cfg["openrgb_id"] = new_idx
         try:
+            # always re-PUT: the old connection to the killed OpenRGB server is gone
             ledfx_request("PUT", f"/devices/{dev_id}", {"type": "openrgb", "config": cfg}, timeout=4)
             time.sleep(0.5)
             for vid, v in mine.items():
-                ledfx_request("POST", f"/virtuals/{vid}", {"segments": v["segments"]}, timeout=2)
+                segments = golden.get(vid) or v["segments"]
+                ledfx_request("POST", f"/virtuals/{vid}", {"segments": segments}, timeout=2)
             for vid, v in mine.items():
                 if v.get("active"):
                     ledfx_request("PUT", f"/virtuals/{vid}", {"active": True}, timeout=2)
         except Exception as exc:  # noqa: BLE001
-            log.error("rgb repair: could not switch %s to OpenRGB #%s: %s", dev_id, new_idx, exc)
+            log.error("rgb repair: could not reconnect %s (OpenRGB #%s): %s", dev_id, new_idx, exc)
             continue
         subprocess.run(["openrgb", "--client", f"127.0.0.1:{OPENRGB_PORT}", "--device", str(new_idx),
                         "--mode", "direct"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6)
-        log.info("rgb repair: %s was replugged, OpenRGB #%s -> #%s (virtuals %s restored)",
+        log.info("rgb repair: %s reconnected (OpenRGB #%s -> #%s, virtuals %s)",
                  dev_id, old_idx, new_idx, ", ".join(mine) or "-")
         fixed.append(dev_id)
     _save_ids(ids, log)
     return fixed
+
+
+def _golden_segments():
+    """The intended segments (e.g. logo = LEDs 0-4, keys = 5-92) from LedFx's golden config."""
+    try:
+        cfg = json.loads((Path.home() / ".ledfx" / "config.json.golden").read_text(encoding="utf-8"))
+        return {v["id"]: v["segments"] for v in cfg.get("virtuals", []) if v.get("segments")}
+    except (OSError, ValueError, KeyError):
+        return {}
 
 
 def _save_ids(ids, log):

@@ -253,7 +253,7 @@ After installing:
 
 * **Something doesn't light up:** `angelo status` shows what runs and the latest errors; `angelo logs <name>` shows the full log.
 * **Lights don't react to the music:** `angelo <device> <color> --restart` restarts LedFx from the golden config.
-* **Keyboard or mouse dark after unplugging it:** fixed by itself a few seconds after plugging it back in while the lights run (OpenRGB lists a replugged device under a new number; angelo points LedFx at it and restores the logo/keys split). By hand: `angelo fix`.
+* **Keyboard or mouse dark after unplugging it:** fixed by itself a few seconds after plugging it back in while the lights run (OpenRGB keeps a dead handle for it: angelo restarts OpenRGB, through your `openrgb.service` if that runs, waits until the keyboard is listed again, reconnects the LedFx devices and restores the logo/keys split). By hand: `angelo fix`.
 * **TV screen turns on although the TV was off:** your TV drops off the network in standby, so Lounge Light can't be reached. `angelo logs ambilight` says so. Check *Switch on with Wi-Fi / network standby* in the TV settings, or set `screen_off_if_tv_was_off = no`.
 * **Keyboard resets to default Logitech wave after unplugging:** run `angelo <device> [color]`. It checks Direct mode on the keyboard and restarts OpenRGB cleanly if the handle went stale.
 * **Duplicate OpenRGB devices (`0..5`):** check `pgrep -af openrgb` and `ls ~/.config/autostart/` to make sure only `openrgb.service` is launching it.

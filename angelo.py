@@ -538,9 +538,14 @@ def ensure_openrgb_server():
         log.warning("OpenRGB answers but the keyboard handle is stale; restarting OpenRGB")
     else:
         log.info("OpenRGB SDK server not listening on %d; starting it", OPENRGB_PORT)
-    subprocess.run(["pkill", "-9", "-x", "openrgb"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(0.3)
-    start_background("openrgb", ["openrgb", "--server", "--server-port", str(OPENRGB_PORT)])
+    from rgb_repair import openrgb_service_active
+    if openrgb_service_active():
+        # your openrgb.service restarts it anyway after a kill: let systemd do it cleanly
+        subprocess.run(["systemctl", "--user", "restart", "openrgb.service"], timeout=20)
+    else:
+        subprocess.run(["pkill", "-9", "-x", "openrgb"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.3)
+        start_background("openrgb", ["openrgb", "--server", "--server-port", str(OPENRGB_PORT)])
     for _ in range(40):
         if openrgb_port_open():
             break
