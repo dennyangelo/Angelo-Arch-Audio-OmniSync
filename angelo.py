@@ -120,13 +120,17 @@ BANNER = [
 
 
 def banner():
-    """The dennyangelo header (only in a terminal)."""
+    """Your logo (config/angelo/logo.txt) as the header, in the yellow shimmer colors; the small
+    dennyangelo banner when the terminal is too narrow. Only in a terminal."""
     if not COLOR_OUT:
         return
+    logo = load_logo()
+    if max((len(line) for line in logo), default=0) >= shutil.get_terminal_size((100, 40)).columns:
+        logo = list(BANNER)
     print("", flush=True)
-    for line in BANNER:
-        print(YELLOW(line), flush=True)
-    print(GOLD("-" * 50), flush=True)
+    for y, line in enumerate(logo):
+        print(shimmer_line(line, y, 1.3), flush=True)
+    print(GOLD("-" * min(60, max(len(line) for line in logo))), flush=True)
 
 
 _HEADER = re.compile(r"^([A-Z][A-Z /+&=]{2,}?)(\s*\(.*\))?\s*$")
@@ -1740,14 +1744,7 @@ def main(argv):
     if not words and sys.stdin.isatty() and sys.stdout.isatty():
         return command_wizard(devices, settings)
     if first in EXPLAIN_WORDS:
-        logo = load_logo()          # printed once (it may scroll): only the width has to fit
-        if max((len(line) for line in logo), default=0) >= shutil.get_terminal_size((100, 40)).columns:
-            logo = list(BANNER)
-        if logo and COLOR_OUT:
-            print("\n" + "\n".join(shimmer_line(line, y, 0.0, final=True) for y, line in enumerate(logo)))
-            print(GOLD("-" * min(60, max(len(line) for line in logo))))
-        else:
-            banner()
+        banner()
         say(explain_text(settings))
         return 0
     if not words or first in HELP_WORDS:

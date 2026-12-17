@@ -1,50 +1,38 @@
-                                         __-----------__
-                                 _---go@-o@oo$UUUUU$$ooo--oou--_.
-                            _-jo@-oU----                 :'---nxxxx__.
-                         -jo@pV--    ..___jjjjjjjjjjjjj;___.:    '"=xxx__
-                     __gopY^`   __jjjjjjjjjjjjjjjjjjjjjxxxxxxjj;__   '-<xxu_.
-                   \\op\\   _:jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj;_.  '/xxu/
-                _\oo\-  ._jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjxjjjjjjjjjjjj_.  -+xx_.
-              _\xp\   _jjjjjjjjjjjjjjjxxx=^^':                '-^!jjjjjjjxj_.  "xxc.
-            _\xy\  ._jjjjjjjjjjjjjxx+^'                             '-^jxjjxx;.  /1xc.
-           \xx\  _jjjjjjjjjjxxxx)^`                                      '~jxxxc.  /xx/.
-         \xx\  _jjjjjjjjxxxxx>~                                             '^jxxc.  /ox/
-        \xy\  \xxxxxxxxxxxx\`                      :_-_gggggguuuuu___          '<xx/  /qo/.
-      \\x\  \jxxxxxxxxxxy\                        :[ooxjj::::::__jjxj(           '/xu/  /o//
-     \\o\  \xxxxxxxxxxx\                           ::!++++++++++!-::               '/o/  /oo/
-    \xo\  _xxxxxxxxxx\                                 :                             /{/  /oo/
-   _oor  _jxxxxxxxxy\                              _----ggggggggg-----.                //  /oo,
-   |o|  |jjxxxxxxx\`                         _--go-oQU------------Qo@@@@g//             -L  |o|
-  |o|   jjjxxxxxx\                        \gome---'                '+@@@@@@/,            ':  |o|
- |oo|  .jjjxxxxx\                      \g\e"'                       \@@@@@@@|                |oo|
- |o|   jjjxxxxx}                     \g$\`                        \\@@@@@@@\                  |o|
-|oo|  jjjxxxxxz                      @o}                        \\@@@@@@@@\                   |oo|
-|oo   jjjxxxxx|                      /g|   : :           :    \\@oo@@@@@@\                     oo|
-|o|  |jjjjjjj|                                              \\@@mq@@@@@\\                      |o|
-oo|  jjjjjjjj`                           :           : :  \\@@@\i@@@@@\\                       |oo
-oo|  jjjjjjj:                                 ::.________\@@@e`\@@@@@\\                        |o@
-oo|  jjjjjjj:                       ._----g@@@@@@@QQQU$@@@@UUU@@@@@@@|                         |oo
-oo|  jjjjjjj|                  _--g@@@@@@@Qo-----'   g@@@@\` |@@@@@@nU-gg-.                    |o@
-|o|  jjxxxxx|              \_g@@@@@o@oo--'        \\@@@@\\  ||@@@@\\   '--~                    |o|
-|oo  |xxxxxx|           \\@@@@@@$oo--           \\@@@@\\    |@@@@@\                            o@|
-|oo|  xxxxxxu         \\@@@@@oo\\             \\@@@@\\     |@@@@@|                            |@o|
- |o|  |xxxoxo       \\@@@@$oy\             \\@@@@@m\`     |@@@@@\                             |o|
- |oo|  qxoooo|     \@@@@$oy\             \\@@@@@m\'       |@@@@|                             |@@|
-  |ou  |ooxoo|    |@@@@wo\             \g@@@@@m\'        |@@@@||                             |o|
-   |x|  /ooooo|   |@@@xo`           \\@@@@@@\\'          |@@@@|                             |o||
-   'oo/  /ooooo|  |@@|o|         \\@@@@@@@\\'            @@@@o                             \o@(
-    /oo/  /ooxou  !/@gx|     _-g@@@@@@@U\\`              @@@@|                            \@o\
-     /xo/  /ooxo/  //@@g--g@@@@@@@@@Uw\\                 @@@@|                           \o@\
-      /wo/. /qxox/.  '/5@@@@@@@o@$I+~                    4@@@@/   _;                    \@\\
-       '/xu/  /ooxu/     '-----^'                         /VQ@@UVT`                   \\o\\
-         /xo/  /{ooo/                                                                \oo\
-          '/ox/  /woo//                                                            \\o\\
-            /{ou/  /{oo/.                                                        \\op\
-              /{ou/  '/oo/.                                                    \\op\
-                //oo/.  //au/                                                \go\\
-                   /xox/.  '"{_,                                         .\goo\`
-                     -+aox__.  '":.                                   _-gop-\
-                        '-{ooxu-.                                _-_g-oe-`
-                            '-+wooxu--_.                  ._--ug-owY-'
-                                 '"--wooooooxuuuuuuugxoo--ooe--^`
-                                        '-^-----------^-'
+                                _---------_
+                          ---o@-@ooUUUU$$oo--ou--.
+                   -jopV--   .__jjjjjjjjjj;___:   '"xxx_
+                __gpY^   _jjjjjjjjjjjjjjjjxxxxxjj__  '-xxu_
+               \op\   :jjjjjjjjjjjjjjjjjjjjjjjjjjjjj;_. '/xu/
+            _\o\-  _jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj_.  +xx.
+         _\x\  _jjjjjjjjjjxx+'                      '-^xjjx;. /1xc
+         xx\ _jjjjjjjjxxx)`                             '~jxxc  /x/.
+       \x\  jjjjjjjxxx>~                                   ^jxc.  ox/
+     \x\ \jxxxxxxxx\                   [oojj:::::_jjj(        '/xu  ///
+    \\\  xxxxxxxxx\                    ::!+++++++!-:            '//  oo/
+   \xo  _xxxxxxx\                         :                       {/ /oo
+  |o| |jjxxxxx\                    --gooQU---------Q@@@g//          -  ||
+  o|  jjjxxxx\                  \goe---             +@@@@@/          :  o|
+ |o|  jjjxxx\                 \ge"'                 \@@@@@@             oo|
+|o|  jjxxxxz                 o}                  \\@@@@@@\              |oo
+|o   jjxxxx|                 g|  :          :   \@oo@@@@\                oo
+|o  |jjjjj|                                   \\@mq@@@@\                 |o
+oo  jjjjjj`                              ::  \@@@i@@@@\                  |o
+oo  jjjjj:                  .---g@@@@@@QQU@@@@UU@@@@@|                   |o
+oo  jjjjj|              _-g@@@@@Qo----'  g@@@\ |@@@@nU-g-.               |o
+|o  jjxxx|           \g@@@@o@o--       \@@@\\ ||@@@\   --~               |o
+|o|  xxxxu       \\@@@oo\\         \\@@@\\    @@@@|                     |@o
+ ||  |xxoo     \\@@@$o\          \\@@@@\`    |@@@\                      |o|
+ |o|  xooo|    @@@@oy\          \@@@@m\      |@@@                       @@|
+  ou  ooxo|   |@@@w\          \g@@@m\'      |@@@|                       o|
+  'oo/ /oooo  |@|o|       \@@@@@\\'         @@@o                      \o(
+   /oo  /oxo  !@gx|   _-g@@@@@U\`           @@@|                     \@o
+    /x/  oox/  /@@g-g@@@@@@@U\\             @@@|                     o@\
+      /xu  /oxu    '----^'                   /Q@@VT`              \\o\
+       /x/  {oo/                                                  oo\
+        'ox/ /wo//                                              \\\\
+           /ou/ '/o/.                                        \op\
+            //o/.  /au                                     \go\
+               xox/  '{_,                               .\go\`
+                   -{oxu-.                        _-g-o-`
+                      -+woxu-_.              .--u-ow-'
+                          "--oooooxuuuuugxo--oe--`
