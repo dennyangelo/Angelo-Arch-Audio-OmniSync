@@ -1178,6 +1178,11 @@ class DynamicPreset(Preset):
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
 
+    def room_stage(self):
+        """The Govee strip renders exactly what the TV shows (same mode, same moment)."""
+        mode = getattr(self, "room_mode", None)
+        return self.ROOM_STAGE.get(mode, self.stage) if mode else self.stage
+
     def real_loudness(self, ctx):
         """0 = silence ... 1 = as loud as this song gets (real loudness, so silence stays 0 even
         when the song-relative level drifts). The room lights' opacity follows it."""
@@ -1189,10 +1194,10 @@ class DynamicPreset(Preset):
     def share_state(self, now):
         """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out
         level and tempo, 5x per second. The bridge renders the same stage on the strip."""
-        live = (self.stage, round(self.white, 2), getattr(self, "fade_level", 1.0))
+        live = (self.room_stage(), round(self.white, 2), getattr(self, "fade_level", 1.0))
         if live != getattr(self, "_live_sent", None) or now - getattr(self, "_live_at", 0.0) >= 0.1:
             self._live_sent, self._live_at = live, now
-            self.share_event({"ev": "state", "t": now, "stage": self.stage, "white": round(self.white, 3),
+            self.share_event({"ev": "state", "t": now, "stage": self.room_stage(), "white": round(self.white, 3),
                               "bpm": round(self.tempo_now * 128, 1), "bri": round(live[2], 2),
                               "riser": round(getattr(self, "riser", 0.0), 2),
                               "loud": round(getattr(self, "loud_now", 1.0), 2)})
@@ -1202,7 +1207,7 @@ class DynamicPreset(Preset):
         try:
             FX_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
             tmp = FX_STATE_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"t": now, "stage": self.stage, "white": round(self.white, 3),
+            tmp.write_text(json.dumps({"t": now, "stage": self.room_stage(), "white": round(self.white, 3),
                                        "bpm": round(self.tempo_now * 128, 1)}), encoding="utf-8")
             tmp.replace(FX_STATE_FILE)
         except OSError:
@@ -1519,6 +1524,31 @@ class DynamicPreset(Preset):
         self.strobe_patch(ctx, targets, time.monotonic(),
                           {"brightness": 1.0 if on else round(1.0 - depth, 2)})
 
+    # ONE room mode for TV + Govee (the strip renders the same mode, sent with the live state), with
+    # a hold so a flickering detection can't make them jump back and forth: going UP into the drop
+    # or a build-up is instant; anything else must be wanted for 1 s, and a mode stays >= 2.5 s.
+    ROOM_RANK = {"idle": 0, "synth": 1, "pulse": 1, "kicks": 2, "rise": 3, "flash": 4}
+    ROOM_STAGE = {"idle": "calm", "synth": "synth", "pulse": "pulse", "kicks": "groove",
+                  "rise": "build", "flash": "drop"}
+
+    def room_mode_for(self, wanted, now):
+        cur = getattr(self, "room_mode", None)
+        if cur is None:
+            self.room_mode, self.room_since, self.room_want = wanted, now, (wanted, now)
+            return wanted
+        if wanted == cur:
+            self.room_want = (wanted, now)
+            return cur
+        if getattr(self, "room_want", (None, 0))[0] != wanted:
+            self.room_want = (wanted, now)
+        up_hit = wanted in ("flash", "rise") and self.ROOM_RANK[wanted] > self.ROOM_RANK.get(cur, 0)
+        up_hit = up_hit or cur == "rise"      # a build-up that ended: its strobe stops right away
+        held = now - self.room_since >= (4.0 if cur == "flash" else 2.5)
+        steady = now - self.room_want[1] >= 1.0
+        if up_hit or (held and steady):
+            self.room_mode, self.room_since = wanted, now
+        return self.room_mode
+
     def tv_fade_tau_for(self, stage):
         """The TV fades its flashes with the KEYBOARD's animation values: the same part of a beat
         the keyboard's kick takes to fade (decay) in this stage."""
@@ -1573,6 +1603,7 @@ class DynamicPreset(Preset):
             tv_mode = "pulse"
         if self.riser_since is not None and tv_mode != "flash":
             tv_mode = "rise"          # build-up: the TV strobes along on the accelerating grid
+        tv_mode = self.room_mode_for(tv_mode, now)
         self.tv_fade_tau = self.tv_fade_tau_for(shown)
         self.loud_now = self.real_loudness(ctx)
         self.share_state(now)
