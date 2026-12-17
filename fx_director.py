@@ -78,6 +78,7 @@ def main():
     except LedFxError as exc:
         log.warning("Could not set opacity %.0f%%: %s", args.opacity * 100, exc)
     ctx.tv_styles = None
+    ctx.tv_side = settings.get("govee", "tv_side", fallback="adapter").strip().lower()
     if args.philips:
         from philips_tv import AmbilightColor, PhilipsTV
         try:

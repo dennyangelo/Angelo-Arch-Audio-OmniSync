@@ -286,6 +286,24 @@ class Preset:
                     send(hue + sway * 0.5, sat, (80 - 70 * riser) * dim, delta=(8, 30, 10), speed=255)
             return
 
+        zone_fn = getattr(self, "room_zone", None)
+        if zone_fn is not None and mode in ("idle", "synth", "pulse") and now - st.get("kick_t", -10.0) > 0.6:
+            # the TV = the strip's next zone: same color + brightness the strip has there, computed
+            # for the moment it shows up on the TV (its delay ahead), up to ~6 changes/s
+            r_, g_, b_ = zone_fn(ctx, now + tv.LATENCY, st.get("bass", 0.0))
+            z_hue, z_sat, z_val = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
+            want = (z_hue * 255, z_sat * 255, max(12.0, z_val * 255) * dim)
+            last = st.get("zone_sent")
+            moved = last is None or abs(want[2] - last[2]) >= 6 or abs(((want[0] - last[0] + 128) % 256) - 128) >= 3 \
+                or abs(want[1] - last[1]) >= 10
+            if mode != "pulse" and moved and now - st.get("last_sent", 0.0) >= 0.16:
+                st["zone_sent"] = want
+                h_, s_, b_ = eased(*want)
+                send(h_, s_, b_, delta=(0, 0, 0), speed=60)
+                return
+            if mode != "pulse":
+                return
+
         if mode in ("idle", "synth"):
             gap = 0.2 if st.get("ease") else 0.5             # gliding: 5 small steps/s, else 2/s
             if now - st.get("idle_sent", 0.0) >= gap:
@@ -388,18 +406,31 @@ class Preset:
         # between the kicks: low, like the Govee strip (off -> ON on the kick), a bit more with bass
         glow_lo, glow_hi = {"flash": (15, 70), "kicks": (20, 90), "pulse": (35, 120)}[mode]
         glow = glow_lo + (glow_hi - glow_lo) * st["bass"]
+        zone_rgb = None
+        if zone_fn is not None:
+            zone_rgb = zone_fn(ctx, now + tv.LATENCY, st["bass"])
+            glow = max(12.0, max(zone_rgb))
         since = now - st.get("kick_t", -10.0)
         level = max(glow, st.get("kick_level", 0) * math.exp(-since / getattr(self, "tv_fade_tau", 0.3)))    # 3 soft steps down
         if target is not None and target[0] - tv.LATENCY - now < 0.15:
             return                    # a kick flash goes out within 0.15 s: don't make it wait
         last = st.get("last_bri", 0)
         gliding = bool(st.get("ease"))
-        if now - st.get("last_sent", 0.0) < (0.2 if gliding else 0.12) or \
-                (not gliding and abs(level - last) < (20 if since < 1.0 else 12)):
+        hue_moved = False
+        if zone_rgb is not None and st.get("shown"):
+            z_h = colorsys.rgb_to_hsv(*(c / 255 for c in zone_rgb))[0] * 255
+            hue_moved = abs(((z_h - st["shown"][0] + 128) % 256) - 128) >= 6   # the strip's colors roll on
+        min_gap = 0.2 if gliding else (0.18 if hue_moved and abs(level - last) < 12 else 0.12)
+        if now - st.get("last_sent", 0.0) < min_gap or \
+                (not gliding and not hue_moved and abs(level - last) < (20 if since < 1.0 else 12)):
             return                                           # small change / keep the TV's rate
         st["last_bri"] = level
         if level > glow + 15 and st.get("flash_color"):
             c_hue, c_sat = st["flash_color"]                 # still the flash, fading
+        elif zone_rgb is not None:
+            # back to the strip's flow: the same color the strip's next zone has right now
+            z_hue, z_sat, _v = colorsys.rgb_to_hsv(*(c / 255 for c in zone_rgb))
+            c_hue, c_sat = z_hue * 255, z_sat * 255
         elif mode == "flash" and white > 0.2:
             c_hue, c_sat = hue, sat * (1.0 - 0.9 * white)    # absolute max: falls back to white
             level = max(level, 120 + 100 * white)
@@ -1177,6 +1208,59 @@ class DynamicPreset(Preset):
 
     # Minimum time a stage stays before the next switch (no flapping on borderline music).
     MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
+
+    # --- the Govee strip's look, computed here too: the TV continues the strip ----------------
+    # Same formulas as govee_ledfx.StageFx (between the kicks), evaluated at the zone just past
+    # the strip's adapter end (zone -1: the colors flow toward the adapter, so they flow ON into
+    # the TV) or past the far end (zone 5) with [govee] tv_side = far.
+    def tv_zone(self, ctx):
+        side = getattr(ctx, "tv_side", "adapter")
+        return 5 if side == "far" else -1
+
+    def room_zone(self, ctx, t, bass=0.0):
+        stage = self.room_stage()
+        dark, mid, light = (tuple(c) for c in ctx.palette[:3])
+        z = self.tv_zone(ctx)
+        speed = max(0.25, min(3.0, getattr(ctx, "speed", 1.0)))
+        bpm = max(60.0, min(200.0, round(self.tempo_now * 128, 1)))
+        beats_now = t / (60.0 / bpm)
+        loud = getattr(self, "loud_now", 1.0)
+
+        def lerp(a, b, k):
+            k = max(0.0, min(1.0, k))
+            return tuple(x + (y - x) * k for x, y in zip(a, b))
+
+        def scale(c, f):
+            f = max(0.0, min(1.0, f))
+            return tuple(x * f for x in c)
+
+        def roll(cycle, per_beat, spread):
+            pos = (beats_now * per_beat * speed + z * spread) % len(cycle)
+            a, b = cycle[int(pos) % len(cycle)], cycle[(int(pos) + 1) % len(cycle)]
+            k = pos % 1.0
+            return lerp(a, b, k * k * (3 - 2 * k))
+
+        white = (255, 255, 255)
+        if stage == "calm":
+            breath = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 12.0)
+            wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 16.0 - z * 0.6)
+            tone = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 20.0 + z * 0.5)
+            return scale(lerp(dark, mid, 0.65 + 0.35 * tone),
+                         0.05 + (0.18 + 0.12 * wave + 0.08 * breath + 0.1 * bass) * min(1.0, loud * 1.3))
+        if stage == "pulse":
+            d = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 6.0 - z * 0.9)
+            return scale(mid, 0.07 + 0.12 * d + 0.08 * bass)
+        if stage in ("groove", "build"):
+            peak = white if loud >= 0.85 else lerp(light, mid, 0.3)
+            return scale(roll([mid, light, peak, light, mid, dark], 1.0, 0.8), 0.06 + 0.08 * bass)
+        if stage == "synth":
+            lvl = 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2 + 0.2 * bass
+            return scale(roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), white, mid], 0.5, 0.6), lvl)
+        cycle = []
+        for c in self.TV_RAINBOW:
+            cycle += [c, mid]
+        w = min(1.0, self.white / 0.85)
+        return scale(lerp(roll(cycle, 2.0, 1.3), white, w * 0.5), 0.04 + 0.06 * bass)
 
     def room_stage(self):
         """The Govee strip renders exactly what the TV shows (same mode, same moment)."""
