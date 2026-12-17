@@ -158,6 +158,22 @@ class BeatTracker:
             return 0.0
         return max(0.0, self.bpm - min(recent))
 
+    def bpm_ramp(self, now):
+        """How much the tempo has climbed step by step over the last ~12 s: the median BPM of
+        each 3 s slice must go up in EVERY slice (>= 1 BPM). Jitter around a steady tempo or an
+        octave jump (e.g. 75 -> 150) does not count, so this only fires on a real speed-up."""
+        slices = []
+        for lo, hi in ((12.0, 9.0), (9.0, 6.0), (6.0, 3.0), (3.0, 0.0)):
+            values = sorted(b for t, b in self.bpm_history if hi <= now - t < lo)
+            if len(values) < 3:
+                return 0.0
+            slices.append(values[len(values) // 2])
+        steps = [b - a for a, b in zip(slices, slices[1:])]
+        total = slices[-1] - slices[0]
+        if min(steps) < 1.0 or total > 30.0:
+            return 0.0
+        return total
+
     def rising_for(self, now):
         """Seconds the music has been getting louder (0 if it isn't)."""
         return 0.0 if self.rising_since is None else now - self.rising_since

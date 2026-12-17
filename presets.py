@@ -205,8 +205,9 @@ class DefaultPreset(Preset):
 # ---------------------------------------------------------------------------
 class DynamicPreset(Preset):
     name = "dynamic"
-    description = ("Slow FX when calm; fast RGB rainbow blinking (Trippy Visualizer) on the beat; "
-                   "charging animation on build-ups; whole keyboard flashes on loud kick sequences/drops")
+    description = ("Slow flowing FX in your color when it's calm; super fast RGB rainbow blinking "
+                   "(Trippy Visualizer) as soon as the beat kicks in; EXTREME full-keyboard rainbow blinking "
+                   "on every kick for techno/hardstyle and kick sequences; subtle charge-up on real tempo build-ups")
 
     govee_args = ["--rainbow-peaks"]   # Govee: white kick flashes become fast rainbow flashes
 
@@ -216,29 +217,26 @@ class DynamicPreset(Preset):
     KICKS_PER_MOVEMENT_CHANGE = 16      # ~4 bars of four-on-the-floor
     LEDFX_FPS = 60.0
 
-    STAGE_CALM, STAGE_GROOVE, STAGE_BUILD, STAGE_DROP, STAGE_RAVE = "calm", "groove", "build", "drop", "rave"
+    STAGE_CALM, STAGE_GROOVE, STAGE_BUILD, STAGE_DROP = "calm", "groove", "build", "drop"
 
     # Calm parts (no kicks): slow flowing effects in your color, a different one each time.
     CALM_EFFECTS = ["melt", "lava_lamp", "energy2"]
     SECONDS_WITHOUT_KICKS_FOR_CALM = 2.5
     CALM_ACTIVITY = 0.38          # below this (and no kicks) = calm
     KICKS_TO_LEAVE_CALM = 2       # kicks within 1.6 s that bring the blinking back
-
-    # Kick sequence + loud bass ("slam"): the ENTIRE keyboard flashes on every kick.
-    SLAM_ENTER_KICKS, SLAM_ENTER_ACTIVITY = 4, 0.50   # 4 kicks within 1.6 s and loud
-    SLAM_EXIT_KICKS, SLAM_EXIT_ACTIVITY = 2, 0.42     # back to blinking below this...
-    SLAM_HOLD_SECONDS = 2.5                           # ...for this long (no jumpy flip-flopping)
-
-    # Fast music (techno / hardstyle, measured BPM) or a drop: EXTREME FAST full-power strobe.
-    RAVE_ENTER_BPM, RAVE_EXIT_BPM = 138.0, 132.0
-    HARDSTYLE_BPM = 150.0          # from here the strobe goes 1/16
-    RAVE_HOLD_SECONDS = 3.0
+    # EXTREME stage (the Trippy blinking at full power, whole keyboard on every kick):
+    # fast music measured by real BPM (techno / hardstyle), a kick sequence with loud bass, or a big drop.
+    EXTREME_ENTER_BPM, EXTREME_EXIT_BPM = 138.0, 132.0
+    KICK_RUN_ENTER_KICKS, KICK_RUN_ENTER_ACTIVITY = 4, 0.5
+    KICK_RUN_EXIT_KICKS, KICK_RUN_EXIT_ACTIVITY = 2, 0.4
+    EXTREME_HOLD_SECONDS = 3.0
     MIN_BPM_CONFIDENCE = 0.5
 
-    # Build-up: charging animation, only when the measured BPM really climbs.
-    BPM_CLIMB_FOR_BUILD = 6.0      # BPM gained within 8 s
-    CHARGE_BEATS = 16              # beats to go from empty to fully charged
-    CHARGE_UPDATE_SECONDS = 0.2
+    # Build-up: only when the measured tempo climbs step by step (see BeatTracker.bpm_ramp).
+    BUILD_RAMP_BPM = 5.0           # BPM gained over ~12 s, rising in every 3 s slice
+    BUILD_CONFIDENCE = 0.6
+    CHARGE_BEATS = 32              # slow, subtle charge over ~8 bars
+    CHARGE_UPDATE_SECONDS = 0.5
 
     def __init__(self):
         self.last_push = 0.0
@@ -250,13 +248,12 @@ class DynamicPreset(Preset):
         self.calm = False
         self.calm_effect_index = -1
         self.last_kick_time = 0.0
-        self.slam = False
-        self.slam_last_hot = 0.0
-        self.rave = False
-        self.rave_last_hot = 0.0
+        self.tempo_now = 1.0
+        self.extreme = False
+        self.extreme_last_hot = 0.0
         self.building = False
         self.build_started = 0.0
-        self.build_ended = 0.0
+        self.build_last_seen = 0.0
         self.last_charge_update = 0.0
 
     # --- helpers --------------------------------------------------------
@@ -272,117 +269,58 @@ class DynamicPreset(Preset):
                     and beats.activity < self.CALM_ACTIVITY and climax_level < 0.2:
                 self.calm = True
                 self.calm_effect_index = (self.calm_effect_index + 1) % len(self.CALM_EFFECTS)
-            # Kick sequence with loud bass -> full-keyboard flashes (with hysteresis).
-            if beats.recent_kicks >= self.SLAM_ENTER_KICKS and beats.activity >= self.SLAM_ENTER_ACTIVITY:
-                self.slam, self.slam_last_hot = True, now
-            elif self.slam:
-                if beats.recent_kicks > self.SLAM_EXIT_KICKS and beats.activity >= self.SLAM_EXIT_ACTIVITY:
-                    self.slam_last_hot = now           # sequence still going
-                elif now - self.slam_last_hot >= self.SLAM_HOLD_SECONDS:
-                    self.slam = False
             kicking = (now - self.last_kick_time) < 1.5
-            sure = beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE and beats.bpm > 0
-            # Fast tempo with kicks (techno / hardstyle) -> extreme fast strobe, held a few seconds.
-            if sure and kicking and beats.bpm >= self.RAVE_ENTER_BPM:
-                self.rave, self.rave_last_hot = True, now
-            elif self.rave:
-                if sure and kicking and beats.bpm >= self.RAVE_EXIT_BPM:
-                    self.rave_last_hot = now
-                elif now - self.rave_last_hot >= self.RAVE_HOLD_SECONDS:
-                    self.rave = False
-            climbing = sure and kicking and beats.bpm_climb(now) >= self.BPM_CLIMB_FOR_BUILD
+            sure = beats.bpm > 0 and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE
+            fast = sure and kicking and beats.bpm >= self.EXTREME_ENTER_BPM
+            kick_run = (beats.recent_kicks >= self.KICK_RUN_ENTER_KICKS
+                        and beats.activity >= self.KICK_RUN_ENTER_ACTIVITY)
+            if fast or kick_run or climax_level >= 0.55:
+                self.extreme, self.extreme_last_hot = True, now
+            elif self.extreme:
+                still_fast = sure and kicking and beats.bpm >= self.EXTREME_EXIT_BPM
+                still_running = (beats.recent_kicks >= self.KICK_RUN_EXIT_KICKS
+                                 and beats.activity >= self.KICK_RUN_EXIT_ACTIVITY)
+                if still_fast or still_running:
+                    self.extreme_last_hot = now
+                elif now - self.extreme_last_hot >= self.EXTREME_HOLD_SECONDS:
+                    self.extreme = False
+            ramping = (kicking and beats.bpm_confidence >= self.BUILD_CONFIDENCE
+                       and beats.bpm_ramp(now) >= self.BUILD_RAMP_BPM)
         else:
-            climbing = False
+            ramping = False
 
-        if self.rave or climax_level >= 0.55:
+        if self.extreme:
             self.building = False
-            return self.STAGE_RAVE
-        if self.building and self.charge_level(ctx, now) >= 1.0:
-            self.building = False
-            self.rave, self.rave_last_hot = True, now      # fully charged -> explode
-            return self.STAGE_RAVE
-        if climbing:
+            return self.STAGE_DROP
+        if ramping:
             if not self.building:
                 self.building, self.build_started = True, now
-            self.build_ended = now
+            self.build_last_seen = now
+        elif self.building and now - self.build_last_seen >= 2.0:
+            self.building = False
+        if self.building and not self.calm:
             return self.STAGE_BUILD
-        if self.building and (now - self.build_ended) < 2.0:
-            return self.STAGE_BUILD          # don't drop out of a build-up on a short pause
-        self.building = False
-        if self.slam:
-            return self.STAGE_DROP
         return self.STAGE_CALM if self.calm else self.STAGE_GROOVE
 
     def charge_level(self, ctx, now):
-        """0 -> 1 over CHARGE_BEATS beats of build-up, faster the more the BPM climbs."""
+        """0 -> 1 over CHARGE_BEATS beats of a real tempo build-up."""
         beats = getattr(ctx, "beats", None)
         bpm = beats.bpm if beats is not None and beats.bpm else 128.0
-        by_time = (now - self.build_started) / (60.0 / bpm) / self.CHARGE_BEATS
-        by_climb = beats.bpm_climb(now) / 15.0 if beats is not None else 0.0
-        return round(max(0.0, min(1.0, max(by_time, by_climb))), 2)
-
-    def charge_fill_gradient(self, ctx, vid, charge):
-        """Keyboard fills up left -> right as the build-up charges: lit keys in your color with a
-        white front edge, the rest dark. Fully lit + fast pulsing right before the drop."""
-        n = ctx.virtual_pixels.get(vid, 0) if hasattr(ctx, "virtual_pixels") else 0
-        if n == len(KEYBOARD_KEY_X) and self.role(ctx, vid) == "keyboard":
-            width = max(KEYBOARD_KEY_X)
-            positions = [x / width for x in KEYBOARD_KEY_X]
-        else:
-            n = max(1, n or 8)
-            positions = [i / max(1, n - 1) for i in range(n)]
-        dark = hex_to_rgb(ctx.hex_dark)
-        unlit = "#%02x%02x%02x" % tuple(int(c * 0.25) for c in dark)
-        front = charge * 1.04           # reaches past the last key at 100%
-        colors = []
-        for pos in positions:
-            if pos > front:
-                colors.append(unlit)
-            elif front - pos < 0.07:
-                colors.append("#ffffff")  # the charging front
-            else:
-                colors.append(ctx.hex_mid)
-        return pixel_colors_to_gradient(colors)
+        return round(max(0.0, min(1.0, (now - self.build_started) * bpm / 60.0 / self.CHARGE_BEATS)), 2)
 
     def charge_settings(self, ctx, vid, charge):
-        """Updated in place several times per second (no color keys -> no effect rebuild)."""
-        return {
-            "gradient": self.charge_fill_gradient(ctx, vid, charge),
-            "modulation_speed": round(0.15 + 0.85 * charge * charge, 2),   # pulse faster as it charges
+        """Subtle charge: the same Trippy blinking, just a bit longer bars, snappier flashes
+        and a slowly rising glow. In place (no color keys) -> no flicker."""
+        role = self.role(ctx, vid)
+        if role == "logo":
+            return {"decay": self.flash_decay(self.tempo_now, ctx.speed, 0.2 - 0.08 * charge)}
+        cfg = {
+            "multiplier": round({"keyboard": 0.57, "mouse": 0.6, "tv": 0.65}[role] + 0.25 * charge, 2),
+            "decay": self.flash_decay(self.tempo_now, ctx.speed, 0.35 - 0.15 * charge),
         }
-
-    STROBE_STEPS = ["1/4 (.o. )", "1/8 (◉◡◉ )", "1/16 (◉﹏◉ )", "1/32 (⊙▃⊙ )"]
-
-    def extreme_strobe(self, ctx, common):
-        """The extreme fast strobe: whole device, every flash at full brightness (beat_decay 0),
-        locked to LedFx's beat clock. 1/16 notes for hardstyle tempo, 1/8 for techno."""
-        beats = getattr(ctx, "beats", None)
-        bpm = beats.bpm if beats is not None and beats.bpm else 140.0
-        step = 2 if bpm >= self.HARDSTYLE_BPM else 1
-        if ctx.speed >= 1.5:
-            step += 1
-        elif ctx.speed <= 0.6:
-            step -= 1
-        cfg = {k: v for k, v in common.items() if k != "fix_hues"}
-        cfg.update({
-            "brightness": 1.0,
-            "background_color": "#000000",
-            "background_brightness": 0.0,
-            "strobe_frequency": self.STROBE_STEPS[max(0, min(len(self.STROBE_STEPS) - 1, step))],
-            "strobe_decay": 3.0,          # short, crisp flashes
-            "beat_decay": 0.0,            # FULL POWER: no fading over the beat
-            "strobe_pattern": "****",
-            "blur": 0.0,
-            "mirror": False,
-            "gradient_roll": self.rainbow_roll(ctx),
-        })
-        return "strobe", cfg
-
-    def real_strobe_decay_rate(self, tempo_mult, speed, beat_fraction):
-        """real_strobe keeps (1 - rate) of the flash per frame: fade to 10% in beat_fraction of a beat."""
-        beat_seconds = 0.468 / max(0.5, tempo_mult)
-        frames = max(2.0, beat_seconds * beat_fraction / max(0.25, speed) * self.LEDFX_FPS)
-        return round(max(0.05, min(1.0, 1.0 - 0.1 ** (1.0 / frames))), 3)
+        if role == "keyboard":
+            cfg["background_brightness"] = round(min(1.0, self.background(ctx, vid, role)[1] + 0.25 * charge), 2)
+        return cfg
 
     def flash_decay(self, tempo_mult, speed, beat_fraction):
         """blade_power_plus fades each frame by (decay/2 + 0.45). Pick decay so a
@@ -449,6 +387,37 @@ class DynamicPreset(Preset):
             return ctx.background_hex, ctx.background_brightness
         return "#000000", 0.0
 
+    def extreme_gradient(self, ctx):
+        """All rainbow (just a touch of your color at the start): every lit key blinks RGB."""
+        rainbow = self.RAINBOW if self.movement_variant % 2 == 0 else self.RAINBOW[::-1]
+        start = 12
+        step = (100 - start) / (len(rainbow) - 1)
+        peaks = ", ".join(f"{c} {round(start + i * step)}%" for i, c in enumerate(rainbow))
+        return f"linear-gradient(90deg, {ctx.hex_mid} 0%, {peaks})"
+
+    # Kick animation per movement: (mirror, flip) -> center-out burst, sweep right->left,
+    # sweep left->right, edges-in.
+    EXTREME_MOVES = [(True, False), (False, True), (False, False), (True, True)]
+
+    def extreme_blinking(self, ctx, role, common, tempo_mult):
+        """The Trippy Visualizer blinking at full power: every kick slams a rainbow bar across the
+        WHOLE keyboard (multiplier max, black in between) and it is gone again before the next kick."""
+        mirror, flip = self.EXTREME_MOVES[self.movement_variant % 4]
+        cfg = dict(common)
+        cfg.update({
+            "gradient": self.extreme_gradient(ctx),
+            "gradient_roll": self.rainbow_roll(ctx),
+            "background_color": "#000000",
+            "background_brightness": 0.0,
+            "frequency_range": "Bass",
+            "multiplier": 1.0,
+            "mirror": mirror if role == "keyboard" else True,
+            "flip": flip,
+            "blur": {"keyboard": 0.6, "mouse": 0.3, "tv": 0.8}[role],
+            "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22),
+        })
+        return "blade_power_plus", cfg
+
     def desk_effect(self, ctx, vid, stage, tempo_mult):
         role = self.role(ctx, vid)
         bg_hex, bg_bright = self.background(ctx, vid, role)
@@ -461,13 +430,10 @@ class DynamicPreset(Preset):
             "fix_hues": True,
         }
         drop = stage == self.STAGE_DROP
-        build = stage == self.STAGE_BUILD
+        build = False   # build-up keeps the groove look; charge_settings() ramps it subtly in place
 
         if stage == self.STAGE_CALM:
             return self.calm_effect(ctx, vid, role, common)
-
-        if stage == self.STAGE_RAVE:
-            return self.extreme_strobe(ctx, common)
 
         if role == "logo":
             # G logo + top LEDs: hit straight on the bass (no separate beat clock that can drift),
@@ -484,69 +450,30 @@ class DynamicPreset(Preset):
             return "blade_power_plus", cfg
 
         if drop:
-            # Every loud kick fills the ENTIRE device with the next color (your color + rainbow),
-            # straight from LedFx's volume-beat detection, then fades before the next kick.
-            # FULL POWER STROBE: every hit (kick, snare, clap) flashes the WHOLE device white,
-            # loud kicks flash it in the next rainbow color; black in between for max contrast.
-            beat_seconds = 0.468 / max(0.5, tempo_mult)
-            cfg = {k: v for k, v in common.items() if k != "fix_hues"}
-            cfg.update({
-                "brightness": 1.0,
-                "background_color": "#000000",
-                "background_brightness": 0.0,
-                "bass_strobe_decay_rate": self.real_strobe_decay_rate(tempo_mult, ctx.speed, 0.45),
-                "color_step": 0.125,
-                "color_shift_delay": round(beat_seconds * 0.9, 3),
-                "strobe_color": "#ffffff",
-                "strobe_width": 1000,            # LedFx caps this at the pixel count = whole device
-                "strobe_decay_rate": 0.3,        # ~6-8 frames: a real, visible strobe flash
-                "blur": 0.0,
-                "mirror": False,
-                "gradient_roll": 0.0,
-            })
-            return "real_strobe", cfg
-
-        if build:
-            # Charging up: the keyboard (and mouse, logo, TV) fill left -> right over ~16 beats,
-            # pulsing faster and faster, until the drop explodes into the full-power strobe.
-            charge = self.charge_level(ctx, time.time())
-            cfg = {
-                "brightness": 1.0,
-                "background_color": "#000000",
-                "background_brightness": 0.0,
-                "blur": 0.0,
-                "flip": False,
-                "mirror": False,
-                "gradient_roll": 0.0,
-                "speed": 1.0,
-                "modulate": True,
-                "modulation_effect": "breath",
-            }
-            cfg.update(self.charge_settings(ctx, vid, charge))
-            return "gradient", cfg
+            return self.extreme_blinking(ctx, role, common, tempo_mult)
 
         cfg = dict(common)
         cfg["gradient_roll"] = self.rainbow_roll(ctx)
         if role == "keyboard":
             cfg.update({
-                "frequency_range": "Bass",
+                "frequency_range": "Beat" if build else "Bass",
                 "mirror": self.movement_variant != 3,
-                "multiplier": 0.57,
+                "multiplier": 0.75 if build else 0.57,
                 "blur": 2.3,
-                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.35),
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if build else 0.35),
             })
         elif role == "mouse":
             # 8 LEDs: little blur and a bar that is NOT always full, so the blinks stay visible.
             cfg.update({
-                "frequency_range": "Lows (beat+bass)",
+                "frequency_range": "Beat" if build else "Lows (beat+bass)",
                 "mirror": True,
                 "multiplier": 0.6,
                 "blur": 0.5,
-                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.3),
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if build else 0.3),
             })
         else:  # tv: 3 LEDs left + 3 right, mirrored so both sides blink together
             cfg.update({
-                "frequency_range": "Lows (beat+bass)",
+                "frequency_range": "Beat" if build else "Lows (beat+bass)",
                 "mirror": True,
                 "multiplier": 0.65,
                 "blur": 1.0,
@@ -565,7 +492,7 @@ class DynamicPreset(Preset):
     def retune_tempo(self, ctx, stage, tempo_mult):
         """Tempo-only change: update just the timing keys in place. No color keys,
         so LedFx keeps the running effect instead of rebuilding it (no flicker)."""
-        timing_keys = ("decay", "gradient_roll", "bass_strobe_decay_rate", "color_shift_delay")
+        timing_keys = ("decay", "gradient_roll")
         for vid in self.driven_virtuals(ctx):
             effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
             ctx.push(vid, effect_type, {k: v for k, v in cfg.items() if k in timing_keys})
@@ -582,6 +509,7 @@ class DynamicPreset(Preset):
         beats = getattr(ctx, "beats", None)
         if beats is not None and beats.bpm and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE:
             tempo_mult = beats.bpm / 128.0     # measured BPM is far steadier than kick timing
+        self.tempo_now = tempo_mult
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         pushed_stage, pushed_variant = self.pushed_layout
 
@@ -602,26 +530,19 @@ class DynamicPreset(Preset):
                 self.stage = stage
                 self.apply(ctx, stage, tempo_mult, climax_level)
                 extra = {self.STAGE_CALM: f" fx={self.CALM_EFFECTS[self.calm_effect_index]}",
-                         self.STAGE_DROP: " (full-keyboard kicks)",
-                         self.STAGE_RAVE: " (EXTREME STROBE)"}.get(stage, "")
+                         self.STAGE_DROP: " (EXTREME rainbow blinking)",
+                         self.STAGE_BUILD: " (charging)"}.get(stage, "")
                 ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d%s", stage, round(128 * tempo_mult),
                                 self.movement_variant, extra)
                 self.pushed_layout = (stage, self.movement_variant)
                 self.pushed_tempo, self.last_push = tempo_mult, now
             return
 
-        if stage == self.STAGE_RAVE and abs(tempo_mult - self.pushed_tempo) >= 0.08 and since_push >= 2.0:
-            self.apply(ctx, stage, tempo_mult, climax_level)   # 1/8 <-> 1/16 when the BPM crosses 150
-            self.pushed_tempo, self.last_push = tempo_mult, now
-            return
-
-        if stage == self.STAGE_BUILD:
-            # Charging animation: ramp multiplier / glow / speed in place a few times per second.
-            if now - self.last_charge_update >= self.CHARGE_UPDATE_SECONDS:
-                charge = self.charge_level(ctx, now)
-                for vid in self.driven_virtuals(ctx):
-                    ctx.push(vid, "gradient", self.charge_settings(ctx, vid, charge))
-                self.last_charge_update = now
+        if stage == self.STAGE_BUILD and now - self.last_charge_update >= self.CHARGE_UPDATE_SECONDS:
+            charge = self.charge_level(ctx, now)
+            for vid in self.driven_virtuals(ctx):
+                ctx.push(vid, "blade_power_plus", self.charge_settings(ctx, vid, charge))
+            self.last_charge_update = now
             return
 
         # Same section: follow real tempo changes only (hysteresis), on a kick.
