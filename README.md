@@ -216,6 +216,7 @@ PipeWire null sink: LedFx_Bus  ──►  active output (any device from devices
 | `config/angelo/settings.conf` | Your settings: `--bg` glow, FX speed, TV, Govee |
 | `config/angelo/devices.conf` | Your audio outputs (`koptelefoon`, `box`, …) |
 | `presets.py` | Light presets (`default`, `dynamic`) |
+| `rgb_repair.py` | Re-attaches the keyboard/mouse in LedFx after unplugging + replugging (`angelo fix`) |
 | `fx_director.py` | Background process that runs the chosen preset on the LedFx desk/TV virtuals |
 | `audio_monitor.py` | Audio levels from `LedFx_Bus` + kick/tempo/drop detection |
 | `govee_ledfx.py` | Govee H6125 BLE bridge (runs inside `~/govee-env`) |
@@ -252,6 +253,7 @@ After installing:
 
 * **Something doesn't light up:** `angelo status` shows what runs and the latest errors; `angelo logs <name>` shows the full log.
 * **Lights don't react to the music:** `angelo <device> <color> --restart` restarts LedFx from the golden config.
+* **Keyboard or mouse dark after unplugging it:** fixed by itself a few seconds after plugging it back in while the lights run (OpenRGB lists a replugged device under a new number; angelo points LedFx at it and restores the logo/keys split). By hand: `angelo fix`.
 * **TV screen turns on although the TV was off:** your TV drops off the network in standby, so Lounge Light can't be reached. `angelo logs ambilight` says so. Check *Switch on with Wi-Fi / network standby* in the TV settings, or set `screen_off_if_tv_was_off = no`.
 * **Keyboard resets to default Logitech wave after unplugging:** run `angelo <device> [color]`. It checks Direct mode on the keyboard and restarts OpenRGB cleanly if the handle went stale.
 * **Duplicate OpenRGB devices (`0..5`):** check `pgrep -af openrgb` and `ls ~/.config/autostart/` to make sure only `openrgb.service` is launching it.
