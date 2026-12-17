@@ -85,8 +85,15 @@ def main():
             latency = max(0.0, min(400.0, float(settings.get("tv", "latency_ms", fallback="150")))) / 1000.0
         except ValueError:
             latency = None
-        ctx.tv_styles = AmbilightColor(PhilipsTV.from_settings(log, settings), log, latency).start(
-            settings.getboolean("tv", "screen_off_if_tv_was_off", fallback=True))
+        ctx.tv_styles = AmbilightColor(PhilipsTV.from_settings(log, settings), log, latency)
+        ctx.tv_styles.wake = settings.getboolean("tv", "keep_awake", fallback=True)
+        ctx.tv_styles.start(settings.getboolean("tv", "screen_off_if_tv_was_off", fallback=True))
+    try:
+        ctx.tv_brightness = max(0.05, min(1.0, float(
+            settings.get("tv", "brightness", fallback="100").strip().rstrip("%")) / 100.0))
+    except ValueError:
+        ctx.tv_brightness = 1.0
+    ctx.tv_strobe = settings.getboolean("tv", "strobe", fallback=True)
     # keyboard / mouse unplugged and plugged back in -> point LedFx at the live OpenRGB device again
     import threading
     from rgb_repair import watch

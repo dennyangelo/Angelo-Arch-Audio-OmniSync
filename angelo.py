@@ -83,8 +83,94 @@ def run(cmd, timeout=5.0, check=False):
     return result.stdout
 
 
+# ---------------------------------------------------------------------------
+# Look: dennyangelo house style, yellow + dark yellow. Off when not a terminal or NO_COLOR is set.
+# ---------------------------------------------------------------------------
+def _use_color(stream):
+    return stream.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+
+
+COLOR_OUT = _use_color(sys.stdout)
+COLOR_ERR = _use_color(sys.stderr)
+
+
+def _paint(code, on=None):
+    def paint(text):
+        return f"\033[{code}m{text}\033[0m" if (COLOR_OUT if on is None else on) else text
+    return paint
+
+
+YELLOW = _paint("1;38;2;255;200;0")      # house color: names, commands, titles
+GOLD = _paint("38;2;200;145;0")          # dark yellow: numbers, steps, frames
+SOFT = _paint("38;2;150;142;125")        # explanations
+BOLD = _paint("1")
+ERR = _paint("1;38;2;255;95;70", COLOR_ERR)
+ERR_SOFT = _paint("38;2;200;180;140", COLOR_ERR)
+
+BANNER = [
+    r"     _                                      _      ",
+    r"  __| |___ _ _  _ _ _  _ __ _ _ _  __ _ ___| |___  ",
+    r" / _` / -_) ' \| ' \ || / _` | ' \/ _` / -_) / _ \ ",
+    r" \__,_\___|_||_|_||_\_, \__,_|_||_\__, \___|_\___/ ",
+    r"                    |__/          |___/            ",
+]
+
+
+def banner():
+    """The dennyangelo header (only in a terminal)."""
+    if not COLOR_OUT:
+        return
+    print("", flush=True)
+    for line in BANNER:
+        print(YELLOW(line), flush=True)
+    print(GOLD("-" * 50), flush=True)
+
+
+_HEADER = re.compile(r"^([A-Z][A-Z /+&]{2,}?)(\s*\(.*\))?\s*$")
+_CMD = re.compile(r"^(\s{2,})(angelo\b.*?)(\s{2,})(\S.*)$")
+_CHOICE = re.compile(r"^(\s+)(\d+\))( +)(\S+)( +)(.*?)(  <- default)?$")
+_ROW = re.compile(r"^(\s{2,})([\w.:-]+)(\s{2,})(\S.*)$")
+_STEP = re.compile(r"^(\d+\.)( .*)$")
+_LABEL = re.compile(r"^([A-Za-z][\w ]{1,13}?)(\s*:\s)(.*)$")
+
+
+def style_line(line):
+    if not COLOR_OUT or "\033[" in line or not line.strip():
+        return line
+    m = _HEADER.match(line)
+    if m:
+        return YELLOW(m.group(1)) + SOFT(m.group(2) or "")
+    m = _CHOICE.match(line)
+    if m:
+        return (m.group(1) + GOLD(m.group(2)) + m.group(3) + YELLOW(m.group(4)) + m.group(5)
+                + m.group(6) + (GOLD(m.group(7)) if m.group(7) else ""))
+    m = _CMD.match(line)
+    if m:
+        return m.group(1) + YELLOW(m.group(2)) + m.group(3) + SOFT(m.group(4))
+    m = _ROW.match(line)
+    if m:
+        return m.group(1) + YELLOW(m.group(2)) + m.group(3) + m.group(4)
+    m = _STEP.match(line)
+    if m:
+        return GOLD(m.group(1)) + m.group(2)
+    if line.startswith("angelo"):
+        head, sep, rest = line.partition(":")
+        return YELLOW(head) + sep + rest if sep else YELLOW(line)
+    if line.startswith("Ready in"):
+        return YELLOW(line)
+    if line.lstrip().startswith(("Problems?", "(")):
+        return SOFT(line)
+    if line.lstrip().startswith("saved:"):
+        i = line.index("saved:")
+        return line[:i] + GOLD("saved:") + line[i + 6:]
+    m = _LABEL.match(line)
+    if m:
+        return GOLD(m.group(1)) + m.group(2) + m.group(3)
+    return line
+
+
 def say(text):
-    print(text, flush=True)
+    print("\n".join(style_line(line) for line in str(text).split("\n")), flush=True)
 
 
 def start_background(component, cmd, extra_env=None):
@@ -268,7 +354,7 @@ def ask(question, choices=None, default=None, explain=None):
             say(f"   {n}) {word:<12} {label}{mark}")
     while True:
         try:
-            answer = input(f"   > [{default}] " if default is not None else "   > ").strip()
+            answer = input(GOLD("   > ") + (YELLOW(f"[{default}]") + " " if default is not None else "")).strip()
         except EOFError:
             raise WizardQuit from None
         if answer.lower() in ("q", "quit", "exit", "stop"):
@@ -304,6 +390,7 @@ def command_wizard(devices, settings):
     direct command, shows it (so next time you can type it straight away) and runs it."""
     if not devices:
         raise UsageError("No audio devices configured yet.", "Add one first: angelo device scan")
+    banner()
     say("angelo: let's set up your sound + lights. Enter = keep the default, q = quit.")
     say("(Direct commands always keep working, e.g. 'angelo dynamic koptelefoon yellow'. 'angelo help' = all options.)")
     say("(Defaults, --bg glow, audio devices, TV/Govee: 'angelo settings'.)")
@@ -983,6 +1070,7 @@ def command_status(settings):
     def state(ok):
         return "running" if ok else "not running"
 
+    banner()
     say(f"LedFx       : {'up on 127.0.0.1:8888' if ledfx_is_up() else 'not reachable'}")
     say(f"OpenRGB     : {'listening on ' + str(OPENRGB_PORT) if openrgb_port_open() else 'not listening'}")
     say(f"FX director : {state(process_running('fx_director.py'))}")
@@ -1241,6 +1329,16 @@ SETTING_DEFS = {
     "tv.latency": ("tv", "latency_ms", "send TV flashes this early (WiFi + TV delay); higher = earlier",
                    lambda v: str(max(0, min(400, int(float(v.strip().lower().replace("ms", "").strip() or 150))))),
                    lambda x: f"{x or 150} ms"),
+    "tv.brightness": ("tv", "brightness", "max brightness of the Ambilight (25% ... 100%)",
+                      lambda v: f"{percent_value(v, 5, 100):g}%", lambda x: x or "100%"),
+    "tv.strobe": ("tv", "strobe", "the Ambilight strobes on the heaviest parts", yes_no, lambda x: x or "yes"),
+    "tv.wake": ("tv", "keep_awake", "TV fell asleep -> wake it (Wake-on-LAN) so the Ambilight keeps going",
+                yes_no, lambda x: x or "yes"),
+    "tv.side": ("govee", "tv_side", "which end of the Govee strip the TV continues: adapter / far",
+                check_choice({"adapter", "far"}), lambda x: x or "adapter"),
+    "tv.macs": ("tv", "macs", "TV MAC address(es) for Wake-on-LAN, comma separated",
+                lambda v: ", ".join(m.upper() for m in split_list(v) if MAC_PATTERN.match(m))
+                or (_ for _ in ()).throw(UsageError(f"'{v}' has no MAC.", "Like AA:BB:CC:DD:EE:FF")), str),
     "govee": ("govee", "enabled", "use the Govee LED strip", yes_no, str),
     "govee.mac": ("govee", "mac", "Bluetooth MAC of the Govee strip",
                   lambda v: v.strip().upper() if MAC_PATTERN.match(v.strip())
@@ -1279,7 +1377,7 @@ def settings_overview(settings, devices):
             shown = show(raw)
         except ValueError:
             shown = raw
-        say(f"  {name:<16} {shown:<22} {explain}")
+        say(f"  {YELLOW(f'{name:<16}')} {BOLD(f'{shown:<26}')} {SOFT(explain)}")
     say("\nAudio devices (angelo <name>): " + ", ".join(devices))
     say("\nChange one:  angelo settings <name> <value>    e.g. angelo settings bg.color white"
         "\n             angelo settings bg.brightness 25%   /   angelo settings govee off"
@@ -1328,7 +1426,8 @@ def settings_add_device(devices):
 
 def command_settings(words, settings, devices):
     if words and words[0].lower() in ("show", "list", "ls"):
-        words = []
+        settings_overview(settings, devices)      # always the overview, also in a terminal
+        return 0
     if len(words) >= 2:
         set_one(settings, words[0].lower(), " ".join(words[1:]))
         return 0
@@ -1350,9 +1449,11 @@ def command_settings(words, settings, devices):
          ["bg.color", "bg.brightness", "dark.color", "dark.brightness", "bg.devices"]),
         ("fx", "default speed, detection and overall brightness", ["speed", "detect", "opacity"]),
         ("devices", "audio outputs: add or remove (speakers, headphones, sound cards)", []),
-        ("tv", "Philips Ambilight TV", ["tv", "tv.screen_off", "tv.ips", "tv.latency"]),
+        ("tv", "Philips Ambilight TV", ["tv", "tv.brightness", "tv.strobe", "tv.latency", "tv.side",
+                                        "tv.wake", "tv.screen_off", "tv.ips", "tv.macs"]),
         ("govee", "Govee LED strip", ["govee", "govee.mac"]),
     ]
+    banner()
     say("angelo settings: optional, saved for every next run. Enter = keep, q = done.")
     try:
         while True:
@@ -1380,6 +1481,9 @@ def command_settings(words, settings, devices):
                 choices = None
                 if parse is yes_no:
                     choices = YES_NO
+                elif name == "tv.side":
+                    choices = [("adapter", "the TV is next to the strip's adapter end"),
+                               ("far", "the TV is next to the other end")]
                 elif name == "preset":
                     choices = [(p.name, p.description) for p in PRESETS.values()]
                 elif name == "color":
@@ -1412,6 +1516,7 @@ def main(argv):
     if not words and sys.stdin.isatty() and sys.stdout.isatty():
         return command_wizard(devices, settings)
     if not words or first in HELP_WORDS:
+        banner()
         say(help_text(devices, settings))
         return 0
     if first in COLOR_WORDS:
@@ -1450,12 +1555,12 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except UsageError as exc:
-        print(f"angelo: {exc}", file=sys.stderr)
+        print(f"{ERR('angelo:')} {exc}", file=sys.stderr)
         if exc.hint:
-            print(f"  {exc.hint}", file=sys.stderr)
+            print(f"  {ERR_SOFT(exc.hint)}", file=sys.stderr)
         sys.exit(1)
     except SettingsError as exc:
-        print(f"angelo: config problem: {exc}", file=sys.stderr)
+        print(f"{ERR('angelo: config problem:')} {exc}", file=sys.stderr)
         log.error("config problem: %s", exc)
         sys.exit(2)
     except KeyboardInterrupt:
@@ -1465,5 +1570,5 @@ if __name__ == "__main__":
         sys.exit(0)
     except Exception as exc:  # noqa: BLE001
         log.exception("angelo failed")
-        print(f"angelo: {exc}\n  Details: {log_file('angelo')}", file=sys.stderr)
+        print(f"{ERR('angelo:')} {exc}\n  {ERR_SOFT('Details: ' + str(log_file('angelo')))}", file=sys.stderr)
         sys.exit(1)

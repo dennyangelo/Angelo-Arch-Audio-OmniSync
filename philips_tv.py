@@ -224,6 +224,8 @@ class AmbilightColor:
                                       "(no more wake-ups until it is turned on again)")
                 if given_up:
                     continue
+                if not getattr(self, "wake", True):
+                    continue                             # angelo settings tv.wake no
                 if time.monotonic() - unreachable_since >= 8 and time.monotonic() - last_wol >= 600:
                     last_wol = time.monotonic()          # at most one wake-up per 10 min
                     self.log.info("TV went to sleep (not answering): waking it for the Ambilight")

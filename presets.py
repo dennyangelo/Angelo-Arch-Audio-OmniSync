@@ -229,6 +229,7 @@ class Preset:
         hue, sat = hue_f * 255, max(150, sat_f * 255)
         st["level"] += (min(1.0, beats.activity * 1.4) - st["level"]) * 0.05
         dim = max(0.05, min(1.0, getattr(ctx, "opacity", 1.0)))    # opacity:% dims the TV too
+        dim *= getattr(ctx, "tv_brightness", 1.0)                   # angelo settings tv.brightness
 
         def send(h, s_, b, delta=(0, 0, 0), speed=255):
             st["shown"] = (h % 256, s_, b)
@@ -349,7 +350,7 @@ class Preset:
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
         # heavy part (loudest scene / white-out): STROBE: color flash -> black -> white flash
         heavy = mode == "flash" and (getattr(beats, "scene", "") == "max" or white > 0.2)
-        strobe = heavy                    # only the heaviest parts strobe; other drops flash + ease out
+        strobe = heavy and getattr(ctx, "tv_strobe", True)   # only the heaviest parts (tv.strobe = no: never)
         grid = beats.beat_grid(now) if hasattr(beats, "beat_grid") else None
         beat_len = grid[1] if grid else beat_seconds
 
