@@ -221,7 +221,8 @@ class StageFx:
             return None
         beat = 60.0 / self.bpm
         # flash fades to ~10% within ~0.3 beat (EXTREME) / ~0.55 beat (calmer stages): ease-out
-        fade = 0.5 if self.stage == "drop" else 0.7
+        # short enough that the strip is clearly OFF again before the next kick (aan/uit op de kick)
+        fade = 0.4 if self.stage == "drop" else (0.5 if self.stage in ("groove", "build") else 0.7)
         self.kick_env *= 0.1 ** (dt / (fade * beat))
         self.poll_sync(now)
         seq = levels.get("kick_seq", 0)
@@ -252,29 +253,38 @@ class StageFx:
             return out
 
         if st == "calm":
+            # idle: never static. A slow light wave travels over the strip (zones fade from almost
+            # dark up to bright and back = moving opacity), a second one the other way, the color
+            # drifting dark -> your color -> light, and the whole strip breathing with the music.
             breath = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 7.0)
             for z in range(5):
-                wave = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.7)
-                zones[z] = scale(lerp_color(dark, mid, 0.55 + 0.35 * wave), 0.32 + 0.18 * breath + 0.15 * bass)
+                a = max(0.0, math.sin(now * 2 * math.pi / 5.0 - z * 0.9)) ** 2          # wave ->
+                b = max(0.0, math.sin(now * 2 * math.pi / 8.5 + z * 1.1 + 1.0)) ** 2    # wave <-
+                light_up = min(1.0, 0.75 * a + 0.5 * b)
+                tone = 0.5 + 0.5 * math.sin(now * 2 * math.pi / 11.0 + z * 0.6)
+                c = lerp_color(lerp_color(dark, mid, 0.6 + 0.4 * tone), light, 0.35 * a)
+                zones[z] = scale(c, 0.06 + 0.5 * light_up + 0.12 * breath + 0.12 * bass)
         elif st == "pulse":
             # every kick blooms softly from the center out (lag = the outer zones follow)
-            base = scale(mid, 0.28 + 0.15 * bass)
+            drift = [0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.9) for z in range(5)]
+            base = [scale(mid, 0.07 + 0.12 * d + 0.08 * bass) for d in drift]   # dim, slowly moving
             bloom = [lag * 0.6, max(k * 0.6, lag * 0.85), k, max(k * 0.6, lag * 0.85), lag * 0.6]
-            zones = [lerp_color(base, lerp_color(mid, light, 0.4), b) for b in bloom]
+            zones = [lerp_color(base[z], lerp_color(mid, light, 0.4), bloom[z]) for z in range(5)]
         elif st in ("groove", "build"):
             # your color + white flowing over the strip, gently brighter on every kick
-            level = 0.38 + 0.45 * k * self.flash_level + 0.17 * bass
+            level = 0.06 + 0.86 * k * max(0.7, self.flash_level) + 0.08 * bass      # off -> ON on the kick
             zones = [scale(c, level) for c in roll([mid, light, WHITE, light, mid, dark], 1.0, 0.8)]
         elif st == "synth":
-            zones = [scale(c, 0.45 + 0.25 * bass + 0.2 * k)
-                     for c in roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), WHITE, mid], 0.5, 0.6)]
+            zones = [scale(c, 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2
+                           + 0.2 * bass + 0.3 * k)
+                     for z, c in enumerate(roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), WHITE, mid], 0.5, 0.6))]
         else:  # drop: the TRIPPY rainbow (your color between every color) rolling on the tempo,
             # pulsing with the kicks; at the absolute max it melts into white
             cycle = []
             for c in RAINBOW:
                 cycle += [c, mid]
             w = min(1.0, self.white / 0.85)
-            level = 0.3 + 0.55 * k * self.flash_level + 0.15 * bass
+            level = 0.04 + 0.92 * k * max(0.75, self.flash_level) + 0.06 * bass     # off -> ON on the kick
             zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
         if now - self.strobe_at < 0.09 and self.flash_rgb is not None:
             return [(*self.flash_rgb, 1.0)] * 15       # STROBE: the TV's flash, full, no smoothing
@@ -535,8 +545,9 @@ async def run_strip_bridge():
                                 raw_targets += [raw_targets[-1]] * (num_pixels - len(raw_targets))
                             # smooth like the keyboard: quick (not instant) rise, soft fall
                             drop = stage_fx.stage == "drop"
-                            attack_alpha = 0.6 if drop else 0.45
-                            decay_alpha = 0.3 if drop else 0.18
+                            kicky = drop or stage_fx.stage in ("groove", "build")
+                            attack_alpha = 0.85 if kicky else 0.45          # on the kick: on, now
+                            decay_alpha = 0.45 if kicky else 0.2            # and off again before the next
                         else:
                             raw_targets = []
                         for i in range(num_pixels if not raw_targets else 0):
