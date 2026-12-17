@@ -1,0 +1,14 @@
+[Unit]
+Description=LedFx
+After=openrgb.service pipewire.service
+Requires=openrgb.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/sleep 2
+ExecStart=/home/dennyangelo/.local/bin/ledfx --no-tray --port 8000
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
