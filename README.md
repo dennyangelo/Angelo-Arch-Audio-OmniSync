@@ -27,7 +27,7 @@ If LedFx is already running, `angelo` reuses it, so switching color, preset or o
   ```fish
   angelo box yellow
   ```
-* **Another preset** (`angelo <preset> <device> <color>`). `dynamic` = slow FX when it's calm, super fast RGB rainbow blinking once the beat kicks in:
+* **Another preset** (`angelo <preset> <device> <color>`). `dynamic` = slow FX when calm, fast RGB rainbow blinking on the beat, charging up on build-ups, full-keyboard flashes on loud kicks:
 
   ```fish
   angelo dynamic koptelefoon cyan
@@ -86,7 +86,7 @@ angelo device remove <name>
 | Preset | Look |
 | --- | --- |
 | `default` | Smooth `wavelength` in your color with white peaks; gets brighter, faster and more contrasty on drops. Exactly the original `angelo` look. |
-| `dynamic` | **Calm parts** (no kicks for 2.5 s): a slow, flowing effect in your color, a different one each time (`melt` → `lava_lamp` → `energy2`). **As soon as the beat is back** (2 kicks), on that kick it switches to the *Trippy Visualizer* blinking (`blade_power_plus`): your color in the quiet part, and the peaks **blink through the full RGB rainbow at max speed**. The flash length follows the detected BPM; build-ups switch to beat-triggered flashes, drops to a beat-synced `strobe`; every ~16 kicks and every new section the movement changes. The **Logitech G logo + the 4 LEDs above the F-keys** flash straight on the bass, the **mouse** and **TV Ambilight** run the same blinking, and the **Govee strip**'s white kick flashes become fast rainbow flashes. |
+| `dynamic` | Follows the song in stages: **Calm** (no kicks for 2.5 s): a slow, flowing effect in your color, a different one each time (`melt` → `lava_lamp` → `energy2`). **Groove** (the beat is back, 2 kicks): the *Trippy Visualizer* blinking, your color in the quiet part and the peaks **blink through the full RGB rainbow at max speed**; flash length follows the BPM. **Build-up** (music keeps getting louder, or the drop detector climbs): a **charging animation**: a bar grows from the center, the glow brightens and the colors speed up over ~16 beats. **Kick sequence / loud bass / drop** (4+ kicks in 1.6 s and loud): the **entire keyboard** (and mouse, TV) flashes on every kick in the next rainbow color, with white sparks on the hits. The **Logitech G logo + the 4 LEDs above the F-keys** flash straight on the bass, and the **Govee strip**'s white kick flashes become fast rainbow flashes. |
 
 Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (kick punches) in the same color; a preset can pass it extra flags via `govee_args` (`dynamic` uses `--rainbow-peaks`).
 

@@ -93,6 +93,13 @@ class BeatTracker:
         self.kick_onset = False
         self.recent_kicks = 0       # kicks in the last 1.6 s
         self.activity = 0.0         # 0 = quiet/ambient ... 1 = busy; slow-moving (~1-2 s)
+        self.rms_short = 0.0        # loudness, ~0.5 s average
+        self.rms_long = 0.0         # loudness, ~6 s average
+        self.rising_since = None    # time the loudness started climbing (build-up / riser)
+
+    def rising_for(self, now):
+        """Seconds the music has been getting louder (0 if it isn't)."""
+        return 0.0 if self.rising_since is None else now - self.rising_since
 
     def beats_per_minute(self):
         return round(128.0 * self.tempo_mult)
@@ -139,6 +146,14 @@ class BeatTracker:
         else:
             intensity = 0.0
         self.activity += (intensity - self.activity) * 0.03
+        if active:
+            self.rms_short += (real_rms - self.rms_short) * 0.04
+            self.rms_long += (real_rms - self.rms_long) * 0.004
+        rising = self.rms_long > 0.01 and self.rms_short >= self.rms_long * 1.2
+        if rising and self.rising_since is None:
+            self.rising_since = now
+        elif not rising:
+            self.rising_since = None
         if active:
             energy_surge = max(0.0, (real_rms / max(0.02, self.ema_rms) - 1.08) / 0.35)
             tempo_gate = max(0.0, (self.tempo_mult - 0.98) / 0.38)
