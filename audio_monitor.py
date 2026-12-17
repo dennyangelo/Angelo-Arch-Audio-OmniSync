@@ -257,6 +257,14 @@ class BeatTracker:
         self._cand_seen = 0
         self.kick_candidate = False
         self.kicks_regular = False
+        # Scene: how loud it is right now compared to the loudest part of this song so far.
+        self.loud_ref = 0.0         # slow-decaying peak of the ~1 s loudness
+        self._rms_scene = 0.0
+        self._heard_since = None
+        self.energy = 0.0           # rms_short / loud_ref, 0..1
+        self.scene = "normal"       # "quiet" (breakdown / slow part) / "normal" / "max" (loudest part)
+        self.scene_since = 0.0
+        self._scene_candidate = ("normal", 0.0)
         # Synth detection: sustained, steady energy in the synth band (leads, supersaws, pads).
         self.synth_level = 0.0      # 0..1
         self.synth = False          # with hysteresis
@@ -408,6 +416,44 @@ class BeatTracker:
             best = max(best, hits)
         return best >= needed * len(kicks)
 
+    SCENE_QUIET, SCENE_FULL, SCENE_MAX = 0.42, 0.62, 0.9
+
+    def update_scene(self, now):
+        """Scene changes from loudness relative to this song's loud parts: a breakdown / slow part
+        is 'quiet' within ~0.4 s (no waiting for kicks to stop), the loudest parts are 'max'."""
+        if self.levels["active"]:
+            self._rms_scene += (self.levels["rms"] - self._rms_scene) * 0.015   # ~1 s average, kicks don't pump it
+        if self._rms_scene > self.loud_ref:
+            self.loud_ref += (self._rms_scene - self.loud_ref) * 0.05
+        else:
+            self.loud_ref *= 0.9997                 # forgets slowly (~40 s), adapts to the next song
+        self.energy = min(1.0, self._rms_scene / max(0.005, self.loud_ref))
+        if self.energy < self.SCENE_QUIET:
+            want, delay = "quiet", 0.3
+        elif self.energy >= self.SCENE_MAX and self.kicks_regular and self.loud_ref_age(now) >= 8.0:
+            want, delay = "max", 1.5
+        elif self.energy >= self.SCENE_FULL:
+            want, delay = "normal", 0.6 if self.scene == "quiet" else 1.0
+        elif self.scene == "max":
+            want, delay = "normal", 1.0
+        else:
+            want, delay = self.scene, 0.0
+        if self.scene == "max" and want == "normal" and self.energy >= self.SCENE_MAX - 0.12:
+            want = "max"                            # hysteresis: stay at max through small dips
+        if want == self.scene:
+            self._scene_candidate = (want, now)
+            return
+        if self._scene_candidate[0] != want:
+            self._scene_candidate = (want, now)
+        if now - self._scene_candidate[1] >= delay:
+            self.scene, self.scene_since = want, now
+
+    def loud_ref_age(self, now):
+        """Seconds of audio heard: 'max' needs a few seconds to know how loud this song gets."""
+        if self._heard_since is None:
+            self._heard_since = now
+        return now - self._heard_since
+
     def beat_grid(self, now):
         """(phase time, period) of the kick grid: the measured BPM, aligned to where the recent
         kicks actually landed. None without a confident tempo and a regular kick pattern.
@@ -501,6 +547,7 @@ class BeatTracker:
             raw_climax = 0.0
 
         self.update_synth(lv, now)
+        self.update_scene(now)
 
         if now >= self._next_bpm_time:
             self.estimate_bpm(now)

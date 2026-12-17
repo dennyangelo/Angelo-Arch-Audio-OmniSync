@@ -19,6 +19,7 @@ import time
 
 from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
 import colorsys
+import re
 
 MAX_GRADIENT_ROLL = 10.0  # LedFx schema maximum
 
@@ -76,17 +77,17 @@ class PresetContext:
         except LedFxError as exc:
             self.logger.warning("brightness %.2f not set: %s", value, exc)
 
-    def set_transition(self, seconds):
-        """Crossfade length for the next effect switch. LedFx global_transitions applies it to
-        every virtual, so one call is enough; only sent when it changes."""
+    def set_transition(self, seconds, mode="Add"):
+        """Transition (style + length) for the next effect switch. LedFx global_transitions
+        applies it to every virtual, so one call is enough; only sent when it changes."""
         seconds = round(max(0.0, min(5.0, seconds)), 2)
-        if getattr(self, "_transition", None) == seconds or not self.desk_virtuals:
+        if getattr(self, "_transition", None) == (seconds, mode) or not self.desk_virtuals:
             return
         try:
             ledfx_request("POST", "/virtuals", {"id": self.desk_virtuals[0],
-                                                "config": {"transition_time": seconds, "transition_mode": "Add"}},
+                                                "config": {"transition_time": seconds, "transition_mode": mode}},
                           timeout=0.8)
-            self._transition = seconds
+            self._transition = (seconds, mode)
         except LedFxError as exc:
             self.logger.warning("transition %.2fs not set: %s", seconds, exc)
 
@@ -200,7 +201,8 @@ class Preset:
         # (one request per change: this TV can't take more than ~6 changes/s reliably)
         cycle = [(hue, sat), ((hue + 85) % 256, 255), (hue, sat), (0, 0), (hue, sat), ((hue + 170) % 256, 255)]
         c_hue, c_sat = cycle[st["index"] % len(cycle)]
-        tv.set(c_hue, c_sat, 255)
+        white = getattr(self, "white", 0.0)                 # absolute max: colors wash out to white
+        tv.set(c_hue, c_sat * (1.0 - 0.85 * white), 255)
 
 
 # ---------------------------------------------------------------------------
@@ -327,11 +329,15 @@ class DynamicPreset(Preset):
     CHARGE_UPDATE_SECONDS = 0.5
 
     # Crossfade (s) when switching INTO a stage: soft into/out of calm, instant punch into EXTREME.
-    TRANSITIONS = {"calm": 1.5, "groove": 0.8, "build": 0.6, "drop": 0.05, "synth": 1.0, "pulse": 0.5}
+    # Transition INTO a stage: (seconds, LedFx style). Calm melts in, trippy opens from the center,
+    # EXTREME punches in through white.
+    TRANSITIONS = {"calm": (2.2, "Dissolve"), "groove": (0.9, "Iris"), "build": (0.8, "Push"),
+                   "drop": (0.25, "Through White"), "synth": (1.4, "Dissolve"), "pulse": (1.0, "Add")}
     # Brightness animation when a stage starts: (start level, seconds to fade up to full).
     # Into calm: dim and slowly glow up; into EXTREME: no fade, full power on the kick.
-    FADE_IN = {"calm": (0.25, 1.6), "groove": (0.45, 0.7), "build": (0.7, 0.5), "drop": (1.0, 0.0),
-               "synth": (0.35, 1.2), "pulse": (0.6, 0.5)}
+    FADE_IN = {"calm": (0.6, 2.2), "groove": (0.8, 0.9), "build": (0.9, 0.6), "drop": (1.0, 0.0),
+               "synth": (0.7, 1.4), "pulse": (0.85, 1.0)}
+    WHITE_BACKGROUND = 0.35        # at the absolute max the whole keyboard glows white under the flashes
     FLIP_ON_KICK = 0.45            # beat fraction after a kick: the next kick comes from the other side
 
     def __init__(self):
@@ -357,6 +363,10 @@ class DynamicPreset(Preset):
         self.last_pattern = 0.0
         self.drums = False
         self.gate_pushed = None        # logo/mouse multiplier state pushed to LedFx
+        self.stage_started = 0.0
+        self.white = 0.0               # 0..1: how far EXTREME has gone into white (absolute max)
+        self.white_target = 0.0
+        self.white_pushed = 0.0
 
     # --- helpers --------------------------------------------------------
     def thresholds(self, ctx):
@@ -388,16 +398,26 @@ class DynamicPreset(Preset):
             if beats.kicks_regular:
                 self.last_pattern = now
             self.drums = (now - self.last_pattern) < t["drums_hold"]
+            # Breakdown / slow part: loudness dropped AND the kick pattern is gone. A short dip
+            # inside a drop (reverse bass gap, fill) keeps its pattern and doesn't count.
+            quiet = beats.scene == "quiet" and (now - self.last_pattern) >= 1.2
             if self.calm:
-                if beats.kicks_regular and beats.activity >= t["leave_calm_activity"]:
+                if beats.kicks_regular and beats.activity >= t["leave_calm_activity"] and beats.scene != "quiet":
                     self.calm = False          # a real, full beat is back -> blinking
-            elif (now - self.last_pattern) >= t["calm_seconds"] and climax_level < 0.2:
+            elif quiet or ((now - self.last_pattern) >= t["calm_seconds"] * (1 if beats.energy < 0.62 else 3)
+                           and climax_level < 0.2):
+                # Still loud (energy >= 0.62): the drop is going on, a few missed kicks are no
+                # reason to calm down -> wait 3x longer before calling it a slow part.
                 self.calm = True
+                self.extreme = False            # scene change: no waiting out the EXTREME hold
             kicking = self.drums
             sure = beats.bpm > 0 and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE
             fast = sure and kicking and beats.bpm >= t["enter_bpm"]
             kick_run = self.drums and beats.recent_kicks >= t["run_kicks"] and beats.activity >= t["run_activity"]
-            if not self.calm and (fast or kick_run or climax_level >= 0.55):
+            self.white_target = 0.85 if self.extreme and beats.scene == "max" else 0.0   # a hint of color keeps shimmering
+            if beats.scene == "quiet":
+                self.extreme = False            # soft part with kicks = pulse in your color, never EXTREME
+            elif not self.calm and (fast or kick_run or climax_level >= 0.55):
                 self.extreme, self.extreme_last_hot = True, now
             elif self.extreme:
                 still_fast = sure and kicking and beats.bpm >= t["exit_bpm"]
@@ -558,6 +578,18 @@ class DynamicPreset(Preset):
             return ctx.background_hex, ctx.background_brightness
         return "#000000", 0.0
 
+    @staticmethod
+    def whiten(gradient, amount):
+        """Blend every color stop of a gradient towards white by `amount` (0..1)."""
+        if amount <= 0.01:
+            return gradient
+        def mix(match):
+            h = match.group(1)
+            r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+            r, g, b = (round(c + (255 - c) * amount) for c in (r, g, b))
+            return f"#{r:02x}{g:02x}{b:02x}"
+        return re.sub(r"#([0-9a-fA-F]{6})", mix, gradient)
+
     def extreme_gradient(self, ctx):
         """Rainbow with your color between every color, and an R+G+B->white burst every few
         colors: every lit key blinks, and the whole keyboard flashes white-ish on the rolls."""
@@ -580,10 +612,10 @@ class DynamicPreset(Preset):
         mirror, flip = self.EXTREME_MOVES[self.movement_variant % 4]
         cfg = dict(common)
         cfg.update({
-            "gradient": self.extreme_gradient(ctx),
+            "gradient": self.whiten(self.extreme_gradient(ctx), self.white),
             "gradient_roll": self.rainbow_roll(ctx),
-            "background_color": "#000000",
-            "background_brightness": 0.0,
+            "background_color": "#ffffff",       # brightness 0 = black; rises to a white glow at max
+            "background_brightness": round(self.WHITE_BACKGROUND * self.white, 2),
             "frequency_range": "Beat",       # the kick band (< 100 Hz): vocals/bass lines don't light it
             "multiplier": 1.0,
             "mirror": mirror,
@@ -598,7 +630,7 @@ class DynamicPreset(Preset):
         (< 100 Hz) only, mirrored so a kick fills all LEDs, short so every kick stands apart."""
         cfg = dict(common)
         cfg.update({
-            "gradient": self.extreme_gradient(ctx) if drop else self.gradient(ctx),
+            "gradient": self.whiten(self.extreme_gradient(ctx), self.white) if drop else self.gradient(ctx),
             "frequency_range": "Beat",
             "multiplier": self.gate_level(),
             "mirror": True,
@@ -607,7 +639,7 @@ class DynamicPreset(Preset):
             "gradient_roll": self.rainbow_roll(ctx),
         })
         if role == "mouse":
-            cfg["background_color"], cfg["background_brightness"] = ("#000000", 0.0) if drop else \
+            cfg["background_color"], cfg["background_brightness"] = ("#ffffff", 0.0) if drop else \
                 (common["background_color"], common["background_brightness"])
         return "blade_power_plus", cfg
 
@@ -681,7 +713,7 @@ class DynamicPreset(Preset):
 
     def apply(self, ctx, stage, tempo_mult, climax_level, new_stage=True):
         if hasattr(ctx, "set_transition"):
-            ctx.set_transition(self.TRANSITIONS.get(stage, 0.4))
+            ctx.set_transition(*self.TRANSITIONS.get(stage, (0.4, "Add")))
         if new_stage and hasattr(ctx, "set_brightness"):
             level, seconds = self.FADE_IN.get(stage, (1.0, 0.0))
             ctx.set_brightness(level)
@@ -692,6 +724,19 @@ class DynamicPreset(Preset):
             if "flip" in cfg:
                 self.flip_state[vid] = cfg["flip"]
         self.gate_pushed = self.gate_level()
+        self.white_pushed = self.white
+
+    # Minimum time a stage stays before the next switch (no flapping on borderline music).
+    MIN_STAGE_SECONDS = {"calm": 4.0, "pulse": 3.0, "groove": 3.0, "synth": 3.0, "build": 2.0, "drop": 3.5}
+
+    def may_switch(self, ctx, current, wanted, now):
+        beats = getattr(ctx, "beats", None)
+        if wanted == self.STAGE_DROP and beats is not None and beats.scene == "max":
+            return True                               # the music explodes: go right away
+        if wanted == self.STAGE_CALM and beats is not None and beats.scene == "quiet" \
+                and beats.energy < beats.SCENE_QUIET - 0.12:
+            return True                               # clearly dropped into a breakdown
+        return now - self.stage_started >= self.MIN_STAGE_SECONDS.get(current, 2.5)
 
     def kick_flip_targets(self, ctx, stage):
         """Who flips side on every kick: G logo + top LEDs and the mouse always (not in calm),
@@ -712,6 +757,21 @@ class DynamicPreset(Preset):
             ctx.set_brightness(level + (1.0 - level) * eased)
             if progress >= 1.0:
                 self.fade = None
+        # Absolute max: EXTREME melts into white (in place: gradient + background brightness).
+        self.white += (self.white_target - self.white) * 0.03
+        settle = self.white_target == 0.0 and self.white < 0.02 and self.white_pushed > 0.0
+        if self.stage == self.STAGE_DROP and (abs(self.white - self.white_pushed) >= 0.12 or settle):
+            if self.white < 0.02:
+                self.white = 0.0
+            for vid in self.driven_virtuals(ctx):
+                role = self.role(ctx, vid)
+                patch = {"gradient": self.whiten(self.extreme_gradient(ctx), self.white)}
+                if role in ("keyboard", "tv"):
+                    patch["background_brightness"] = round(self.WHITE_BACKGROUND * self.white, 2)
+                ctx.push(vid, "blade_power_plus", patch)
+            if (self.white >= 0.75) != (self.white_pushed >= 0.75):
+                ctx.logger.info("dynamic: %s", "ABSOLUTE MAX -> white-out" if self.white >= 0.75 else "back from white")
+            self.white_pushed = self.white
         gate = self.gate_level()
         if gate != self.gate_pushed and self.stage != self.STAGE_CALM:
             for vid in ctx.desk_virtuals:
@@ -755,7 +815,8 @@ class DynamicPreset(Preset):
         self.tempo_now = tempo_mult
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         self.animate(ctx, kick_onset, now)
-        tv_mode = "flash" if self.extreme else ("kicks" if self.drums else "idle")
+        quiet = getattr(ctx, "beats", None) is not None and ctx.beats.scene == "quiet"
+        tv_mode = "flash" if self.extreme else ("kicks" if self.drums and not self.calm and not quiet else "idle")
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         pushed_stage, pushed_variant = self.pushed_layout
 
@@ -766,6 +827,8 @@ class DynamicPreset(Preset):
                 self.movement_variant = (self.movement_variant + 1) % 4
 
         since_push = now - self.last_push
+        if stage != pushed_stage and not self.may_switch(ctx, pushed_stage, stage, now):
+            stage = pushed_stage                      # too soon: let the current stage breathe
         if stage != pushed_stage or self.movement_variant != pushed_variant:
             # New section or new movement: full effect switch, landing on a kick when possible.
             # Leaving calm happens right on the kick that brings the beat back.
@@ -773,6 +836,8 @@ class DynamicPreset(Preset):
                 if stage != pushed_stage:
                     self.movement_variant = (pushed_variant + 1) % 4   # new section = new movement
                     self.kicks_since_movement_change = 0
+                if stage != pushed_stage:
+                    self.stage_started = now
                 self.stage = stage
                 self.apply(ctx, stage, tempo_mult, climax_level, new_stage=stage != pushed_stage)
                 extra = {self.STAGE_CALM: " (melody, your color)",
@@ -781,7 +846,7 @@ class DynamicPreset(Preset):
                          self.STAGE_BUILD: " (charging)",
                          self.STAGE_SYNTH: " (synth melody)"}.get(stage, "")
                 if beats is not None:
-                    extra += f" measured={beats.bpm:.0f}bpm conf={beats.bpm_confidence:.2f}"
+                    extra += f" measured={beats.bpm:.0f}bpm conf={beats.bpm_confidence:.2f} scene={beats.scene} energy={beats.energy:.2f} regular={beats.kicks_regular}"
                 ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d%s", stage, round(128 * tempo_mult),
                                 self.movement_variant, extra)
                 self.pushed_layout = (stage, self.movement_variant)
