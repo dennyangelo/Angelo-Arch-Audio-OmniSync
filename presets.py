@@ -1341,7 +1341,9 @@ class DynamicPreset(Preset):
             self.energy_hist = [x for x in self.energy_hist if now - x[0] <= 8.0]
         past = [v for t, v in self.energy_hist if now - t <= 6.0]
         ago = [v for t, v in self.energy_hist if 1.6 <= now - t <= 2.4]
-        rising = (past and ago and e >= 0.35 and e - min(past) >= 0.14 and e - sum(ago) / len(ago) >= 0.03
+        last_s = [v for t, v in self.energy_hist if 0.8 <= now - t <= 1.2]
+        jump = bool(last_s) and e - min(last_s) >= 0.15     # a sudden jump = the drop itself, not a build
+        rising = (past and ago and not jump and e < 0.95 and e >= 0.35 and e - min(past) >= 0.14 and e - sum(ago) / len(ago) >= 0.03
                   and not (beats.scene == "max" and beats.kicks_regular))
         climbing = rising or (self.building and not self.calm)      # tempo build-up counts too
         if self.extreme or self.stage == self.STAGE_DROP:
