@@ -47,6 +47,9 @@ def wait_for_ledfx(seconds):
     return None
 
 
+CONTROL_PORT = 4050      # 'angelo tv sync' talks to the running director here
+
+
 def main():
     args = parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -108,9 +111,37 @@ def main():
     ctx.beats = beats  # presets can read beats.activity / beats.recent_kicks
     ctx.virtual_pixels = {vid: info.get("pixel_count", 0) for vid, info in virtuals.items()}
     frame_seconds = 1.0 / max(10.0, args.fps)
+    # control channel for 'angelo tv sync': test + set the TV delay live
+    import json as _json
+    import socket as _socket
+    control = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+    try:
+        control.bind(("127.0.0.1", CONTROL_PORT))
+    except OSError as exc:
+        log.warning("control port %d busy (%s): 'angelo tv sync' won't reach this run", CONTROL_PORT, exc)
+    control.setblocking(False)
+    ctx.calibrate_until = 0.0
     while True:
         now = time.time()
+        while True:
+            try:
+                msg = _json.loads(control.recv(512))
+            except (BlockingIOError, OSError, ValueError):
+                break
+            if ctx.tv_styles is not None and "latency_ms" in msg:
+                ctx.tv_styles.base_latency = max(0.0, min(0.6, float(msg["latency_ms"]) / 1000.0))
+                ctx.tv_styles.LATENCY = ctx.tv_styles.base_latency
+            if msg.get("cmd") == "calibrate":
+                if now >= ctx.calibrate_until:
+                    log.info("TV sync test: started (latency %s ms)", msg.get("latency_ms"))
+                ctx.calibrate_until = now + 2.0      # keeps running while 'angelo tv sync' pings
+            elif msg.get("cmd") == "latency":
+                log.info("TV delay set live: %s ms", msg.get("latency_ms"))
         tempo_mult, climax_level, kick_onset = beats.update(now)
+        if now < ctx.calibrate_until:
+            preset.calibrate_frame(ctx, now)
+            time.sleep(frame_seconds)
+            continue
         try:
             preset.on_frame(ctx, tempo_mult, climax_level, kick_onset, now)
         except Exception:  # noqa: BLE001 - keep the lights running, but record it

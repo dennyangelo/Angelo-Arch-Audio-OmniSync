@@ -281,7 +281,7 @@ class AmbilightColor:
                 med = sorted(self._recent)[len(self._recent) // 2]
                 # the TV shows the color ~when the request returns: extra network time on top of
                 # the usual ~30 ms means flashes must leave earlier
-                self.LATENCY = min(0.35, self.base_latency + max(0.0, med - 0.03))
+                self.LATENCY = min(self.base_latency + 0.2, self.base_latency + max(0.0, med - 0.03))
             if len(self._stats) >= 100:
                 took = sorted(t for t, _ in self._stats)
                 self.log.info("TV: last 100 color changes: median %.0f ms, slowest %.0f ms, %d failed",

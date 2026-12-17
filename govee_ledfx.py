@@ -178,6 +178,8 @@ class StageFx:
         self.live_at = -10.0         # last live state from the director (UDP, every frame change)
         self.bri = 1.0               # the desk's transition brightness (fade dips between stages)
         self.loud = 1.0              # real loudness 0 (silence) .. 1 (as loud as the song gets)
+        self.colorful = 0.0          # 0 your color (+ tints) .. 1 trippy rainbow (from the director)
+        self.grid = None             # [anchor, period] of the beat grid: the off-beat swell
         self.last_fire = -10.0
         self.grid_at = -10.0         # last kick event that sat on the predicted beat grid
         self.desk_strobes = []       # [(t, level)] white strobes together with keyboard + mouse
@@ -214,6 +216,8 @@ class StageFx:
                 self.bpm = max(60.0, min(200.0, float(msg.get("bpm", 128.0))))
                 self.bri = max(0.0, min(1.0, float(msg.get("bri", 1.0))))
                 self.loud += (max(0.0, min(1.0, float(msg.get("loud", 1.0)))) - self.loud) * 0.3
+                self.colorful = max(0.0, min(1.0, float(msg.get("colorful", 0.0))))
+                self.grid = msg.get("grid")
                 continue
             if ev == "strobe":
                 self.desk_strobes.append((float(msg.get("t", now)), float(msg.get("level", 1.0))))
@@ -323,6 +327,10 @@ class StageFx:
         dark, mid, light = ACTIVE_PALETTE
         warm, cool = hue_turn(mid, -28), hue_turn(mid, 28)      # same tints as the TV (presets.room_zone)
         k, lag, bass = self.kick_env, self.lag_env, self.bass
+        swell = 0.0                                  # opacity back and forth: swell on the half beat
+        if self.grid:
+            phase = ((now - self.grid[0]) / max(0.2, self.grid[1])) % 1.0
+            swell = max(0.0, math.cos(2 * math.pi * (phase - 0.5))) ** 6
         beats_now = now / beat                       # time in beats: everything moves ON the tempo
         st = self.stage
         zones = [None] * 5                           # 5 zones of 3 segments (left -> right)
@@ -336,6 +344,9 @@ class StageFx:
                 out.append(lerp_color(a, b, smoothstep(pos % 1.0)))
             return out
 
+        if st == "cal":
+            # 'angelo tv sync': only the white test flashes, dark in between
+            return [(*scale(WHITE, k), 1.0)] * 15
         if st == "calm":
             # idle: never static. A slow light wave travels over the strip (zones fade from almost
             # dark up to bright and back = moving opacity), a second one the other way, the color
@@ -350,7 +361,7 @@ class StageFx:
                 drift = math.sin(now * 2 * math.pi / 26.0 + z * 0.4)                  # slow hue drift
                 base = lerp_color(mid, warm if drift < 0 else cool, abs(drift) * 0.45)
                 c = lerp_color(dark, base, 0.65 + 0.35 * tone)
-                zones[z] = scale(c, 0.05 + (0.18 + 0.12 * wave + 0.08 * breath + 0.1 * bass) * min(1.0, loud * 1.3))
+                zones[z] = scale(c, 0.03 + (0.1 + 0.07 * wave + 0.05 * breath + 0.06 * bass) * min(1.0, loud * 1.3))
         elif st == "pulse":
             # every kick blooms softly from the center out (lag = the outer zones follow)
             drift = [0.5 + 0.5 * math.sin(now * 2 * math.pi / 6.0 - z * 0.9) for z in range(5)]
@@ -361,9 +372,14 @@ class StageFx:
             zones = [lerp_color(base[z], top, bloom[z]) for z in range(5)]
         elif st in ("groove", "build"):
             # your color + white flowing over the strip, gently brighter on every kick
-            level = 0.06 + 0.86 * k * max(0.7, self.flash_level) + 0.08 * bass      # off -> ON on the kick
+            level = 0.06 + 0.08 * bass + 0.3 * swell + 0.94 * k              # off -> 100% on the kick
             peak = WHITE if self.loud >= 0.85 else lerp_color(light, mid, 0.3)   # white = max power only
-            zones = [scale(c, level) for c in roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8)]
+            rainbow = []
+            for c in RAINBOW:
+                rainbow += [c, mid]
+            groove = roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8)
+            colored = roll(rainbow, 2.0, 1.3)
+            zones = [scale(lerp_color(a, b, self.colorful), level) for a, b in zip(groove, colored)]
         elif st == "synth":
             zones = [scale(c, 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2
                            + 0.2 * bass + 0.3 * k)
@@ -374,7 +390,7 @@ class StageFx:
             for c in RAINBOW:
                 cycle += [c, mid]
             w = min(1.0, self.white / 0.85)
-            level = 0.04 + 0.92 * k * max(0.75, self.flash_level) + 0.06 * bass     # off -> ON on the kick
+            level = 0.04 + 0.06 * bass + 0.35 * swell + 0.96 * k                # off -> 100% on the kick
             zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
         bri = self.bri
         if now - self.strobe_at < 0.07 and self.strobe_rgb is not None:
@@ -664,7 +680,7 @@ async def run_strip_bridge():
                             # smooth like the keyboard: quick (not instant) rise, soft fall
                             drop = stage_fx.stage == "drop"
                             kicky = drop or stage_fx.stage in ("groove", "build")
-                            attack_alpha = 0.85 if kicky else 0.45          # on the kick: on, now
+                            attack_alpha = 0.72 if kicky else 0.45          # on the kick: a quick, smooth bump
                             decay_alpha = 0.45 if kicky else 0.2            # and off again before the next
                         else:
                             raw_targets = []

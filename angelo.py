@@ -502,6 +502,7 @@ MORE
   angelo ambi on|off | govee on|off     one room light on/off, the rest keeps running
   angelo fix                             keyboard/mouse dark after replugging? (automatic while running)
   angelo tv screen off|on                TV screen off, Ambilight keeps running (kept on while it sleeps)
+  angelo tv sync                         line the TV up with the Govee strip (flash test, arrow keys)
   angelo device scan                     list sound cards + paired Bluetooth devices
   angelo device add <name> <MAC|card>    add an audio output
   angelo device remove <name>
@@ -1374,9 +1375,84 @@ def command_logs(words):
     return 0
 
 
-def command_tv(words=()):
+CONTROL_PORT = 4050
+
+
+def command_tv_sync(settings):
+    """'angelo tv sync': the Govee strip and the TV flash white together every second; move the
+    TV with the arrow keys until both flash at the same moment, Enter saves it as tv.latency."""
+    if not process_running("fx_director.py.*--philips"):
+        raise UsageError("The lights aren't running with the TV.", "Start them first, e.g. angelo dynamic box yellow")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UsageError("angelo tv sync needs a terminal (arrow keys).", "Run it in a terminal.")
+    import socket
+    import termios
+    import tty
+    import select
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def send(msg):
+        sock.sendto(json.dumps(msg).encode(), ("127.0.0.1", CONTROL_PORT))
+
+    try:
+        ms = int(float(settings.get("tv", "latency_ms", fallback="150")))
+    except ValueError:
+        ms = 150
+    start_ms = ms
+    banner()
+    say("angelo tv sync: the Govee strip and the TV flash WHITE together, once a second.")
+    say("   TV flashes AFTER the strip  -> press RIGHT (send the TV earlier)")
+    say("   TV flashes BEFORE the strip -> press LEFT  (send it later)")
+    say("   left/right = 10 ms, up/down = 50 ms, Enter = save, q = cancel")
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    saved = False
+    try:
+        tty.setcbreak(fd)
+        last_ping = 0.0
+        while True:
+            if time.monotonic() - last_ping >= 0.4:
+                send({"cmd": "calibrate", "latency_ms": ms})
+                last_ping = time.monotonic()
+            sys.stdout.write(f"\r   {GOLD('TV delay:')} {YELLOW(f'{ms:>4} ms')}   " + SOFT("(saved: " + str(start_ms) + " ms)") + "   ")
+            sys.stdout.flush()
+            if not select.select([fd], [], [], 0.1)[0]:
+                continue
+            ch = os.read(fd, 1)
+            if ch == b"\x1b":
+                seq = os.read(fd, 2) if select.select([fd], [], [], 0.05)[0] else b""
+                step = {b"[C": 10, b"[D": -10, b"[A": 50, b"[B": -50}.get(seq)
+                if step is None:
+                    break                                   # Esc = cancel
+                ms = max(0, min(600, ms + step))
+                send({"cmd": "calibrate", "latency_ms": ms})
+            elif ch in (b"+", b"="):
+                ms = min(600, ms + 10)
+            elif ch in (b"-", b"_"):
+                ms = max(0, ms - 10)
+            elif ch in (b"\r", b"\n"):
+                saved = True
+                break
+            elif ch in (b"q", b"Q", b"\x03"):
+                break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        print()
+    final = ms if saved else start_ms
+    send({"cmd": "latency", "latency_ms": final})          # the running lights use it right away
+    if saved:
+        write_setting("tv", "latency_ms", str(final))
+        say(f"  saved: tv.latency = {final} ms (used right away and on every next run)")
+    else:
+        say(f"  cancelled: tv.latency stays {final} ms")
+    return 0
+
+
+def command_tv(words=(), settings=None):
     """angelo tv = status; angelo tv screen off = screen off, Ambilight on (and kept on)."""
     words = [w.lower() for w in words]
+    if words[:1] == ["sync"]:
+        return command_tv_sync(settings or load_settings())
     if words[:1] == ["screen"] or words[:1] == ["scherm"]:
         want = {"off": "off", "uit": "off", "on": "on", "aan": "on"}.get(words[1] if len(words) > 1 else "")
         if not want:
@@ -1734,6 +1810,11 @@ def command_settings(words, settings, devices):
                 elif name == "color":
                     choices = [(en, nl) for en, nl in ENGLISH_COLOR_NAMES.items()]
                 explain_lines = [explain]
+                if name == "tv.latency" and process_running("fx_director.py.*--philips"):
+                    if ask("Test the TV delay live (strip + TV flash together)?", YES_NO, default="no") == "yes":
+                        command_tv_sync(settings)
+                        settings.read(SETTINGS_FILE)
+                        continue
                 if name.endswith("color") and name != "color":
                     explain_lines.append("a color name (white, red, cyan ...) or hex like #808080")
                 while True:

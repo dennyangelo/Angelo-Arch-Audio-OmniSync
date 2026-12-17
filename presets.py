@@ -213,6 +213,27 @@ class Preset:
         except OSError:
             pass
 
+    def calibrate_frame(self, ctx, now):
+        """'angelo tv sync': every second, on the whole second, a white flash on the Govee strip
+        AND the TV, the TV sent its delay early. Line them up with the arrow keys = tv.latency."""
+        tv = getattr(ctx, "tv_styles", None)
+        st = self.__dict__.setdefault("_cal", {"next": 0.0, "off": None})
+        if now - st.get("state_at", 0.0) >= 0.1:
+            st["state_at"] = now
+            self.share_event({"ev": "state", "t": now, "stage": "cal", "white": 0.0, "bpm": 120.0,
+                              "bri": 0.15, "loud": 0.0, "riser": 0.0, "colorful": 0.0})
+        when = math.ceil(now)
+        lead = tv.LATENCY if tv is not None else 0.15
+        if when != st["next"] and when - now <= max(lead, 0.06) + 0.02:
+            st["next"] = when
+            self.share_kick(when, 0.0, 0.0, 1.0, "flash", grid=True)          # Govee: white at 'when'
+            if tv is not None:
+                tv.set(0, 0, 255, delta=(0, 0, 0), speed=255)                   # TV: white, sent early
+                st["off"] = when + 0.25 - lead
+        if tv is not None and st["off"] is not None and now >= st["off"]:
+            st["off"] = None
+            tv.set(0, 0, 8, delta=(0, 0, 0), speed=255)                          # and dark again
+
     def tv_frame(self, ctx, mode, now, beat_seconds=0.47):
         """mode 'idle'  = your color, softly breathing with the music + the TV's own slow drift;
         'kicks' = a bright, whiter flash of your color on every kick;
@@ -262,11 +283,8 @@ class Preset:
             st["strobe"] = []
             if calmer and st.get("shown"):
                 st["ease"] = (now, st["shown"])              # glide back, e.g. to your yellow
-            if mode == "flash":                             # the drop hits: instant white punch
+            if mode == "flash":                             # the drop: straight in, no white punch
                 st["ease"] = None
-                st["fall_at"] = now + 0.15
-                send(0, 0, round(255 * dim))
-                return
 
         if mode == "rise":
             # Build-up: on/off on the SAME accelerating grid as the keyboard (fired the TV's delay
@@ -385,7 +403,9 @@ class Preset:
         if fire:
             st["index"] += 1
             st["kick_t"] = now
-            st["kick_level"] = 140 + 115 * max(st["kick_bass"], 0.5 if mode == "flash" else 0.0)
+            # fast parts at 100%: every drop kick full, groove kicks nearly full (bass adds the rest)
+            st["kick_level"] = {"flash": 255, "kicks": 215 + 40 * st["kick_bass"]}.get(
+                mode, 140 + 115 * st["kick_bass"])
             if mode == "flash":
                 r_, g_, b_ = self.TV_RAINBOW[st["index"] % len(self.TV_RAINBOW)]
                 if st["index"] % 2:
@@ -1221,8 +1241,18 @@ class DynamicPreset(Preset):
         side = getattr(ctx, "tv_side", "adapter")
         return 5 if side == "far" else -1
 
-    def room_zone(self, ctx, t, bass=0.0):
+    @staticmethod
+    def offbeat_swell(t, grid):
+        """Opacity back and forth between the kicks: a soft swell peaking on the half beat."""
+        if not grid:
+            return 0.0
+        phase = ((t - grid[0]) / max(0.2, grid[1])) % 1.0
+        return max(0.0, math.cos(2 * math.pi * (phase - 0.5))) ** 6
+
+    def _room_zone(self, ctx, t, bass=0.0):
         stage = self.room_stage()
+        swell = self.offbeat_swell(t, self.shared_grid(time.time()))
+        colorful = getattr(self, "colorful", 0.0)
         dark, mid, light = (tuple(c) for c in ctx.palette[:3])
         z = self.tv_zone(ctx)
         speed = max(0.25, min(3.0, getattr(ctx, "speed", 1.0)))
@@ -1257,13 +1287,18 @@ class DynamicPreset(Preset):
             drift = math.sin(t * 2 * math.pi / 26.0 + z * 0.4)                 # slow hue drift
             base = lerp(mid, warm if drift < 0 else cool, abs(drift) * 0.45)
             return scale(lerp(dark, base, 0.65 + 0.35 * tone),
-                         0.05 + (0.18 + 0.12 * wave + 0.08 * breath + 0.1 * bass) * min(1.0, loud * 1.3))
+                         0.03 + (0.1 + 0.07 * wave + 0.05 * breath + 0.06 * bass) * min(1.0, loud * 1.3))
         if stage == "pulse":
             d = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 6.0 - z * 0.9)
             return scale(lerp(mid, warm if d < 0.5 else cool, abs(d - 0.5) * 1.2), 0.07 + 0.12 * d + 0.08 * bass)
         if stage in ("groove", "build"):
             peak = white if loud >= 0.85 else lerp(light, mid, 0.3)
-            return scale(roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8), 0.06 + 0.08 * bass)
+            groove = roll([mid, warm, light, peak, cool, mid, scale(warm, 0.45)], 1.0, 0.8)
+            rainbow = []
+            for c in self.TV_RAINBOW:
+                rainbow += [c, mid]
+            c = lerp(groove, roll(rainbow, 2.0, 1.3), colorful)   # yellow -> colored, gradually
+            return scale(c, 0.06 + 0.08 * bass + 0.3 * swell)
         if stage == "synth":
             lvl = 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2 + 0.2 * bass
             return scale(roll([(255, 0, 0), (0, 255, 0), (0, 0, 255), white, mid], 0.5, 0.6), lvl)
@@ -1271,7 +1306,28 @@ class DynamicPreset(Preset):
         for c in self.TV_RAINBOW:
             cycle += [c, mid]
         w = min(1.0, self.white / 0.85)
-        return scale(lerp(roll(cycle, 2.0, 1.3), white, w * 0.5), 0.04 + 0.06 * bass)
+        return scale(lerp(roll(cycle, 2.0, 1.3), white, w * 0.5), 0.04 + 0.06 * bass + 0.35 * swell)
+
+    def shared_grid(self, now):
+        """[anchor, period] of the beat grid (seen in the last 3 s) for the off-beat swell."""
+        grid = getattr(self, "last_grid", None)
+        if grid is None or now - grid[2] > 3.0:
+            return None
+        return [round(grid[0], 4), round(grid[1], 4)]
+
+    def update_colorful(self, now):
+        """0 = your color (+ tints) ... 1 = the full trippy rainbow. Rises with the real loudness in
+        groove (no hard switch from yellow to colored), 1 in the drop, eased (~1.5 s)."""
+        mode = getattr(self, "room_mode", None)
+        loud = getattr(self, "loud_now", 0.0)
+        target = 1.0 if mode == "flash" else (max(0.0, min(1.0, (loud - 0.7) / 0.25)) * 0.7 if mode == "kicks" else 0.0)
+        dt = min(0.1, max(0.0, now - getattr(self, "_colorful_t", now)))
+        self._colorful_t = now
+        cur = getattr(self, "colorful", 0.0)
+        self.colorful = cur + (target - cur) * min(1.0, dt / 1.5)
+
+    def room_zone(self, ctx, t, bass=0.0):
+        return self._room_zone(ctx, t, bass)
 
     def room_stage(self):
         """The Govee strip renders exactly what the TV shows (same mode, same moment)."""
@@ -1289,13 +1345,16 @@ class DynamicPreset(Preset):
     def share_state(self, now):
         """~/.cache/angelo/fx_state.json for the Govee bridge (its own process): stage, white-out
         level and tempo, 5x per second. The bridge renders the same stage on the strip."""
-        live = (self.room_stage(), round(self.white, 2), getattr(self, "fade_level", 1.0))
+        live = (self.room_stage(), round(self.white, 2), getattr(self, "fade_level", 1.0),
+                round(getattr(self, "colorful", 0.0), 2))
         if live != getattr(self, "_live_sent", None) or now - getattr(self, "_live_at", 0.0) >= 0.1:
             self._live_sent, self._live_at = live, now
             self.share_event({"ev": "state", "t": now, "stage": self.room_stage(), "white": round(self.white, 3),
                               "bpm": round(self.tempo_now * 128, 1), "bri": round(live[2], 2),
                               "riser": round(getattr(self, "riser", 0.0), 2),
-                              "loud": round(getattr(self, "loud_now", 1.0), 2)})
+                              "loud": round(getattr(self, "loud_now", 1.0), 2),
+                              "colorful": round(getattr(self, "colorful", 0.0), 3),
+                              "grid": self.shared_grid(now)})
         if now - getattr(self, "_state_written", 0.0) < 0.2:
             return
         self._state_written = now
@@ -1705,6 +1764,7 @@ class DynamicPreset(Preset):
         if self.riser_since is not None and self.riser >= self.RISER_STROBE_FROM and tv_mode != "flash":
             tv_mode = "rise"          # build-up: the TV strobes along on the accelerating grid
         tv_mode = self.room_mode_for(tv_mode, now)
+        self.update_colorful(now)
         self.tv_fade_tau = self.tv_fade_tau_for(shown)
         self.loud_now = self.real_loudness(ctx)
         self.share_state(now)
