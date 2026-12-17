@@ -86,9 +86,11 @@ angelo device remove <name>
 | Preset | Look |
 | --- | --- |
 | `default` | Smooth `wavelength` in your color with white peaks; gets brighter, faster and more contrasty on drops. Exactly the original `angelo` look. |
-| `dynamic` | The *Trippy Visualizer* blinking (`blade_power_plus`): your color in the quiet part, and where it used to go white the peaks **blink through the full RGB rainbow at max speed**. **Locked to the tempo**: the flash length follows the detected BPM so fast songs blink sharp and separate. On build-ups it switches to beat-triggered flashes, on drops to a beat-synced `strobe` (1/4 or 1/8 notes depending on tempo). Every ~16 kicks and on every new section the movement changes (flip/mirror/gradient). |
+| `dynamic` | The *Trippy Visualizer* blinking (`blade_power_plus`): your color in the quiet part, and where it used to go white the peaks **blink through the full RGB rainbow at max speed**. **Locked to the tempo**: the flash length follows the detected BPM so fast songs blink sharp and separate. On build-ups it switches to beat-triggered flashes, on drops to a beat-synced `strobe` (1/4 or 1/8 notes depending on tempo). Every ~16 kicks and on every new section the movement changes (flip/mirror/gradient). The **Logitech G logo + the 4 LEDs above the F-keys** flash once per beat (double time on drops), the **mouse** and **TV Ambilight** run the same rainbow blinking, and the **Govee strip**'s white kick flashes become fast rainbow flashes. |
 
-Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (white kick punches) in the same color.
+Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (kick punches) in the same color; a preset can pass it extra flags via `govee_args` (`dynamic` uses `--rainbow-peaks`).
+
+**Keyboard split:** the keyboard has two LedFx virtuals: `pro-gaming-keyboard-keys` (the keys) and `pro-gaming-keyboard-logo` (G logo + Caps/Scroll/Game Mode/Lighting LEDs), so the logo can follow the beat on its own. The original whole-keyboard virtual `pro-gaming-keyboard` is still there for your LedFx Scenes; LedFx switches between them automatically.
 
 **Adding a preset:** open [`presets.py`](presets.py), copy `DynamicPreset`, give it a new `name` + `description`, and add it to `PRESETS` at the bottom. It's then usable as `angelo <name> <device> <color>`, with `--bg`, `--speed` and `noleds` working automatically.
 

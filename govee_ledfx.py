@@ -5,6 +5,7 @@ Started by angelo.py with ~/govee-env/bin/python (needs bleak).
   --color=<name>   palette (see angelo colors)
   --fast           60 FPS instead of 35 (set per device: govee_fast in devices.conf)
   --speed=<x>      FX movement speed, 1.0 = normal (settings.conf [fx] speed)
+  --rainbow-peaks  white kick/peak flashes cycle fast through the RGB rainbow (dynamic preset)
   --off            only switch the strip off
 Log: ~/.cache/angelo/logs/govee.log
 """
@@ -29,6 +30,9 @@ WRITE_UUID = "00010203-0405-0607-0809-0a0b0c0d2b11"
 UDP_PORT = 4048
 
 FAST_MODE = "--fast" in sys.argv
+RAINBOW_PEAKS = "--rainbow-peaks" in sys.argv
+# Same rainbow as the dynamic preset on keyboard/mouse/TV (Trippy Visualizer).
+RAINBOW = ((255, 0, 0), (255, 120, 0), (255, 200, 0), (0, 255, 0), (0, 199, 140), (0, 0, 255), (128, 0, 128), (255, 0, 178))
 MAX_FPS = 60 if FAST_MODE else 35
 MAX_PACKETS_PER_FRAME = 4 if FAST_MODE else 3
 COLOR_THRESHOLD = 8
@@ -116,7 +120,10 @@ def map_pixel_to_strip_color(r, g, b, kick_env, sub_glow, climax_level, dim_scal
     white_amount = min(1.0, max(kick_white, climax_white))
 
     if white_amount > 0.01:
-        base_col = lerp_color(base_col, c_light, white_amount)
+        # dynamic preset: the flash color hops through the rainbow every 2 frames (same color on
+        # the whole strip per frame, so the BLE packets still group into one write).
+        peak_col = RAINBOW[(frame_counter // 2) % len(RAINBOW)] if RAINBOW_PEAKS else c_light
+        base_col = lerp_color(base_col, peak_col, white_amount)
 
     return base_col[0], base_col[1], base_col[2], white_amount
 
@@ -180,7 +187,8 @@ async def run_strip_bridge():
         log.error("Cannot listen on udp %d (%s). Another Govee bridge still running? Try: angelo off", UDP_PORT, e)
         return
     sock.setblocking(False)
-    log.info("Govee bridge: color=%s fps=%d speed=%.2f mac=%s", ACTIVE_COLOR_NAME, MAX_FPS, FX_SPEED, MAC_ADDRESS)
+    log.info("Govee bridge: color=%s fps=%d speed=%.2f rainbow_peaks=%s mac=%s",
+             ACTIVE_COLOR_NAME, MAX_FPS, FX_SPEED, RAINBOW_PEAKS, MAC_ADDRESS)
     failed_connects = 0
 
     while True:

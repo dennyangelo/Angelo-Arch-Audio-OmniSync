@@ -603,6 +603,7 @@ def start_room_bridges(settings, req):
         cmd = [govee_python(settings), REPO_DIR / "govee_ledfx.py", f"--color={req.color}", f"--speed={req.speed}"]
         if req.device.govee_fast:
             cmd.append("--fast")
+        cmd += PRESETS[req.preset].govee_args
         start_background("govee", cmd)
 
 

@@ -81,6 +81,7 @@ def clamp_roll(value):
 class Preset:
     name = ""
     description = ""
+    govee_args = []   # extra flags for govee_ledfx.py (the strip renders itself over BLE)
 
     def start(self, ctx):
         raise NotImplementedError
@@ -174,6 +175,8 @@ class DynamicPreset(Preset):
     description = ("Super fast RGB rainbow blinking (Trippy Visualizer) on the peaks, your color underneath; "
                    "tempo-locked, switches movement/effect on build-ups and drops")
 
+    govee_args = ["--rainbow-peaks"]   # Govee: white kick flashes become fast rainbow flashes
+
     MIN_SECONDS_BETWEEN_PUSHES = 0.9
     MIN_SECONDS_BETWEEN_RETUNES = 2.0
     TEMPO_CHANGE_TO_RETUNE = 0.12        # tempo_mult units (~15 BPM)
@@ -184,7 +187,6 @@ class DynamicPreset(Preset):
     STROBE_STEPS = ["1/2 (.-. )", "1/4 (.o. )", "1/8 (◉◡◉ )", "1/16 (◉﹏◉ )"]
 
     def __init__(self):
-        self.default_for_tv = DefaultPreset()
         self.last_push = 0.0
         self.pushed_tempo = 1.0
         self.pushed_layout = None
@@ -236,71 +238,103 @@ class DynamicPreset(Preset):
         """Max roll (10) = the Trippy Visualizer speed; --speed below 1 slows it down."""
         return clamp_roll(10.0 * min(1.0, ctx.speed))
 
-    def background(self, ctx, vid):
-        # Keyboard: always the [background] glow (off_color without --bg), like the default preset.
-        if is_keyboard(vid) or ctx.gets_background(vid):
+    @staticmethod
+    def role(ctx, vid):
+        if vid == ctx.tv_virtual:
+            return "tv"
+        if "logo" in vid.lower():
+            return "logo"         # Logitech G + the 4 LEDs above the F-keys
+        if is_keyboard(vid):
+            return "keyboard"
+        return "mouse"
+
+    def background(self, ctx, vid, role):
+        # Keyboard + logo: always the [background] glow (off_color without --bg), like the default preset.
+        if role in ("keyboard", "logo") or ctx.gets_background(vid):
             return ctx.background_hex, ctx.background_brightness
         return "#000000", 0.0
 
+    def beat_strobe(self, ctx, common, frequency, flash_sharpness, blur, mirror):
+        """LedFx strobe follows LedFx's own beat clock: 1/4 = one flash on every beat."""
+        cfg = {k: v for k, v in common.items() if k != "fix_hues"}
+        cfg.update({
+            "strobe_frequency": frequency,
+            "strobe_decay": flash_sharpness,   # higher = shorter, snappier flash
+            "beat_decay": 2.0,
+            "strobe_pattern": "****",
+            "blur": blur,
+            "mirror": mirror,
+            "gradient_roll": self.rainbow_roll(ctx),
+        })
+        return "strobe", cfg
+
     def desk_effect(self, ctx, vid, stage, tempo_mult):
-        keyboard = is_keyboard(vid)
-        flip = self.movement_variant in (1, 2)
-        bg_hex, bg_bright = self.background(ctx, vid)
+        role = self.role(ctx, vid)
+        bg_hex, bg_bright = self.background(ctx, vid, role)
         common = {
             "gradient": self.gradient(ctx),
             "brightness": 1.0,
             "background_color": bg_hex,
             "background_brightness": bg_bright,
-            "flip": flip,
+            "flip": self.movement_variant in (1, 2),
             "fix_hues": True,
         }
-        if stage == self.STAGE_DROP:
-            cfg = dict(common)
-            cfg.update({
-                "strobe_frequency": self.strobe_frequency(tempo_mult, ctx.speed, 0 if keyboard else 1),
-                "strobe_decay": 4.0,
-                "beat_decay": 2.0,
-                "strobe_pattern": "****",
-                "blur": 1.0 if keyboard else 3.0,
-                "mirror": keyboard,
-                "gradient_roll": self.rainbow_roll(ctx),
-            })
-            cfg.pop("fix_hues", None)
-            return "strobe", cfg
+        drop = stage == self.STAGE_DROP
+        build = stage == self.STAGE_BUILD
+
+        if role == "logo":
+            # Always locked to the beat: one rainbow flash per beat, double time on drops.
+            freq = self.strobe_frequency(tempo_mult, ctx.speed, 1 if drop else 0)
+            return self.beat_strobe(ctx, common, freq, flash_sharpness=6.0, blur=0.0, mirror=False)
+
+        if drop:
+            extra = {"keyboard": 0, "mouse": 1, "tv": 0}[role]
+            return self.beat_strobe(ctx, common, self.strobe_frequency(tempo_mult, ctx.speed, extra),
+                                    flash_sharpness=4.0, blur={"keyboard": 1.0, "mouse": 0.0, "tv": 1.0}[role],
+                                    mirror=role != "mouse")
 
         cfg = dict(common)
-        if keyboard:
+        cfg["gradient_roll"] = self.rainbow_roll(ctx)
+        if role == "keyboard":
             cfg.update({
-                "frequency_range": "Beat" if stage == self.STAGE_BUILD else "Bass",
+                "frequency_range": "Beat" if build else "Bass",
                 "mirror": self.movement_variant != 3,
-                "multiplier": 0.75 if stage == self.STAGE_BUILD else 0.57,
+                "multiplier": 0.75 if build else 0.57,
                 "blur": 2.3,
-                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if stage == self.STAGE_BUILD else 0.35),
-                "gradient_roll": self.rainbow_roll(ctx),
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if build else 0.35),
             })
-        else:
+        elif role == "mouse":
+            # 8 LEDs: little blur and a bar that is NOT always full, so the blinks stay visible.
             cfg.update({
-                "frequency_range": "Beat" if stage == self.STAGE_BUILD else "Lows (beat+bass)",
-                "mirror": False,
-                "multiplier": 1.0,
-                "blur": 10.0,
-                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.18 if stage == self.STAGE_BUILD else 0.25),
-                "gradient_roll": self.rainbow_roll(ctx),
+                "frequency_range": "Beat" if build else "Lows (beat+bass)",
+                "mirror": True,
+                "multiplier": 0.6,
+                "blur": 0.5,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if build else 0.3),
+            })
+        else:  # tv: 3 LEDs left + 3 right, mirrored so both sides blink together
+            cfg.update({
+                "frequency_range": "Beat" if build else "Lows (beat+bass)",
+                "mirror": True,
+                "multiplier": 0.65,
+                "blur": 1.0,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.35),
             })
         return "blade_power_plus", cfg
 
+    def driven_virtuals(self, ctx):
+        return ctx.desk_virtuals + ([ctx.tv_virtual] if ctx.tv_virtual else [])
+
     def apply(self, ctx, stage, tempo_mult, climax_level):
-        for vid in ctx.desk_virtuals:
+        for vid in self.driven_virtuals(ctx):
             effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
             ctx.push(vid, effect_type, cfg)
-        if ctx.tv_virtual:
-            self.default_for_tv.apply_colors(ctx, tempo_mult, climax_level, [ctx.tv_virtual])
 
     def retune_tempo(self, ctx, stage, tempo_mult):
         """Tempo-only change: update just the timing keys in place. No color keys,
         so LedFx keeps the running effect instead of rebuilding it (no flicker)."""
         timing_keys = ("decay", "gradient_roll", "strobe_frequency")
-        for vid in ctx.desk_virtuals:
+        for vid in self.driven_virtuals(ctx):
             effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
             ctx.push(vid, effect_type, {k: v for k, v in cfg.items() if k in timing_keys})
 
