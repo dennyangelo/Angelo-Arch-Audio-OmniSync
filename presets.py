@@ -55,6 +55,10 @@ class PresetContext:
     def hex_mid(self):
         return rgb_to_hex(self.palette[1])
 
+    @property
+    def hex_light(self):
+        return rgb_to_hex(self.palette[2])
+
     def gets_background(self, virtual_id):
         """True when --bg is on and this virtual is listed in [background] devices."""
         if not self.background_enabled:
@@ -158,6 +162,9 @@ class Preset:
 
     # --- TV Ambilight (any color, see philips_tv.AmbilightColor) --------------------------------
     TV_FLASH_SECONDS = 0.11
+    # Same rainbow (and order) as the Govee strip, so the room lights match.
+    TV_RAINBOW = ((255, 0, 0), (255, 120, 0), (255, 200, 0), (0, 255, 0), (0, 199, 140), (0, 0, 255),
+                  (128, 0, 128), (255, 0, 178))
 
     def tv_frame(self, ctx, mode, now, beat_seconds=0.47):
         """mode 'idle'  = your color, softly breathing with the music + the TV's own slow drift;
@@ -194,9 +201,9 @@ class Preset:
             return
 
         fire = False
-        white_now = getattr(self, "white", 0.0)
-        # half beats in the trippy flash; in the white-out 1 per beat (each beat = 2 requests)
-        target = beats.next_on_grid(now, 2 if mode == "flash" and white_now < 0.3 else 1)
+        # one flash per beat (= every kick of a 4-on-the-floor), 2 requests each (flash + fall back):
+        # ~5 requests/s at 150 BPM, within what the TV takes
+        target = beats.next_on_grid(now, 1)
         if target is not None:
             when, step = target
             if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
@@ -220,25 +227,26 @@ class Preset:
                 whiter = 0.55 if st["index"] % 2 else 0.15  # every other kick (almost) white
                 tv.set(hue, sat * whiter, 255 * dim)
             else:
-                tv.set(hue, sat, base, delta=(4, 15, round(30 * dim)), speed=40)
+                tv.set(hue, sat, (50 + 60 * st["level"]) * dim)   # back down hard: a real blink
             return
-        white = getattr(self, "white", 0.0)
-        if white >= 0.3:
-            # absolute max on the TV: every beat a trippy rainbow color that eases into white right
-            # after (2 requests per beat: within what the TV takes).
-            if fire:
-                st["ease_at"] = now + tv.LATENCY + 0.14
-                st["ease_hue"] = (hue + 37 * st["index"]) % 256
-                tv.set(st["ease_hue"], 255, 255 * dim)
-            elif st.get("ease_at") and now >= st["ease_at"]:
-                st["ease_at"] = None
-                tv.set(st["ease_hue"], 255 * (1.0 - 0.9 * min(1.0, white / 0.85)), 255 * dim)
-            return
-        # flash: a new full-power color every half beat: your color, rainbow, your color, white, ...
-        # (one request per change: this TV can't take more than ~6 changes/s reliably)
-        cycle = [(hue, sat), ((hue + 85) % 256, 255), (hue, sat), (0, 0), (hue, sat), ((hue + 170) % 256, 255)]
-        c_hue, c_sat = cycle[st["index"] % len(cycle)]
-        tv.set(c_hue, c_sat * (1.0 - 0.85 * white), 255 * dim)
+        # flash (EXTREME), like the Govee strip: every kick a hard flash in the next rainbow color
+        # (your color mixed in on every other kick), then straight back down to a dim glow of your
+        # color, so the room really blinks. At the absolute max the flash falls back to WHITE
+        # instead (trippy -> white).
+        white = min(1.0, getattr(self, "white", 0.0) / 0.85)
+        if fire:
+            r_, g_, b_ = self.TV_RAINBOW[st["index"] % len(self.TV_RAINBOW)]
+            if st["index"] % 2:
+                r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
+            f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
+            st["fall_at"] = now + tv.LATENCY + self.TV_FLASH_SECONDS
+            tv.set(f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white), 255 * dim)
+        elif st.get("fall_at") and now >= st["fall_at"]:
+            st["fall_at"] = None
+            if white > 0.2:
+                tv.set(hue, sat * (1.0 - 0.9 * white), (120 + 100 * white) * dim)   # into white
+            else:
+                tv.set(hue, sat, (40 + 50 * st["level"]) * dim)               # dim glow between kicks
 
 
 # ---------------------------------------------------------------------------
@@ -778,6 +786,45 @@ class DynamicPreset(Preset):
     MOUSE_GAIN = 0.85
     MOUSE_BASE = 0.1
 
+    # Mouse look per stage: (scroll width/s at 128 BPM, decay/s, color lows, mids, highs)
+    def mouse_colors(self, ctx, stage):
+        if stage == self.STAGE_DROP:
+            return ctx.hex_mid, "#ff00b2", "#ffffff"         # your color + a trippy pink, white tops
+        if stage == self.STAGE_SYNTH:
+            return ctx.hex_mid, "#0000ff", "#ffffff"
+        if stage == self.STAGE_PULSE:
+            return ctx.hex_mid, ctx.hex_dark, ctx.hex_light
+        return ctx.hex_mid, ctx.hex_light, "#ffffff"         # groove/build: your color + white
+
+    MOUSE_SCROLL = {"pulse": (0.6, 0.55, 0.3), "groove": (1.0, 0.8, 0.22), "build": (1.3, 0.9, 0.2),
+                    "synth": (0.8, 0.6, 0.2), "drop": (1.6, 1.3, 0.25)}
+
+    def mouse_threshold(self, stage):
+        """The mouse's detection: LedFx scroll ignores everything below this. Not in a kick
+        pattern (gate eased to 0) -> 1.0 = nothing, just the soft base."""
+        base = self.MOUSE_SCROLL.get(stage, (1.0, 0.8, 0.25))[2]
+        return round(base + (1.0 - base) * (1.0 - self.gate_level()), 2)
+
+    def mouse_scroll(self, ctx, stage, tempo_mult):
+        """Mouse (8 LEDs): every kick/bass hit enters on the LEFT and travels to the RIGHT, its
+        brightness fading as it goes: real left-to-right movement and opacity animation, faster
+        with the tempo. Lows = your color, mids/highs = the stage's second color / white."""
+        speed, decay, _thr = self.MOUSE_SCROLL.get(stage, (1.0, 0.8, 0.25))
+        lows, mids, highs = self.mouse_colors(ctx, stage)
+        if stage == self.STAGE_CALM:
+            return "scroll_plus", {"color_lows": lows, "color_mids": mids, "color_high": highs,
+                                   "threshold": 1.0, "scroll_per_sec": 0.3, "decay_per_sec": 0.3,
+                                   "blur": 1.0, "mirror": False, "flip": False, "brightness": 1.0,
+                                   "background_color": ctx.hex_mid, "background_brightness": self.CALM_BASE}
+        return "scroll_plus", {
+            "color_lows": lows, "color_mids": mids, "color_high": highs,
+            "scroll_per_sec": round(max(0.05, min(2.0, speed * tempo_mult * min(1.5, ctx.speed))), 2),
+            "decay_per_sec": round(max(0.1, min(2.0, decay * tempo_mult)), 2),
+            "threshold": self.mouse_threshold(stage),
+            "blur": 0.6, "mirror": False, "flip": False, "brightness": 1.0,
+            "background_color": ctx.hex_mid, "background_brightness": self.MOUSE_BASE,
+        }
+
     def gate_for(self, role):
         return round(self.gate_level() * (self.MOUSE_GAIN if role == "mouse" else 1.0), 2)
 
@@ -797,6 +844,8 @@ class DynamicPreset(Preset):
 
         if stage == self.STAGE_CALM:
             return self.calm_effect(ctx, vid, role, common)
+        if role == "mouse":
+            return self.mouse_scroll(ctx, stage, tempo_mult)
         if stage == self.STAGE_PULSE:
             return self.pulse_effect(ctx, vid, role, common, tempo_mult)
 
@@ -966,7 +1015,9 @@ class DynamicPreset(Preset):
                 self.white = 0.0
             for vid in self.driven_virtuals(ctx):
                 role = self.role(ctx, vid)
-                base = self.kick_white_gradient(ctx) if role in ("logo", "mouse") else self.extreme_gradient(ctx)
+                if role == "mouse":
+                    continue                     # scroll effect: no gradient
+                base = self.kick_white_gradient(ctx) if role == "logo" else self.extreme_gradient(ctx)
                 patch = {"gradient": self.whiten(base, self.white)}
                 if role in ("keyboard", "tv"):
                     patch["decay"] = self.extreme_decay(ctx)
@@ -984,8 +1035,10 @@ class DynamicPreset(Preset):
         if changed and self.stage != self.STAGE_CALM:
             for vid in ctx.desk_virtuals:
                 role = self.role(ctx, vid)
-                if role in ("logo", "mouse"):
+                if role == "logo":
                     ctx.push(vid, "blade_power_plus", {"multiplier": self.gate_for(role)})
+                elif role == "mouse":
+                    ctx.push(vid, "scroll_plus", {"threshold": self.mouse_threshold(self.stage)})
             self.gate_pushed = gate
         if kick_onset and self.drums:
             # flip once this flash has faded, so the NEXT kick comes from the other side
@@ -1002,7 +1055,7 @@ class DynamicPreset(Preset):
     def retune_tempo(self, ctx, stage, tempo_mult):
         """Tempo-only change: update just the timing keys in place. No color keys,
         so LedFx keeps the running effect instead of rebuilding it (no flicker)."""
-        timing_keys = ("decay", "gradient_roll")
+        timing_keys = ("decay", "gradient_roll", "scroll_per_sec", "decay_per_sec")
         for vid in self.driven_virtuals(ctx):
             effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
             ctx.push(vid, effect_type, {k: v for k, v in cfg.items() if k in timing_keys})
@@ -1077,7 +1130,8 @@ class DynamicPreset(Preset):
         if stage == self.STAGE_BUILD and now - self.last_charge_update >= self.CHARGE_UPDATE_SECONDS:
             charge = self.charge_level(ctx, now)
             for vid in self.driven_virtuals(ctx):
-                ctx.push(vid, "blade_power_plus", self.charge_settings(ctx, vid, charge))
+                if self.role(ctx, vid) != "mouse":
+                    ctx.push(vid, "blade_power_plus", self.charge_settings(ctx, vid, charge))
             self.last_charge_update = now
             return
 
