@@ -292,9 +292,9 @@ class Preset:
             riser = getattr(self, "riser", 0.0)
             epoch, idx = self.riser_index(now + tv.LATENCY)
             length = self.riser_toggle_len()[0]
-            if (epoch, idx) != st.get("rise_idx") and now - st.get("last_sent", 0.0) >= 0.12:
+            if (epoch, idx) != st.get("rise_idx") and now - st.get("last_sent", 0.0) >= 0.19:
                 st["rise_idx"] = (epoch, idx)
-                on = idx % 2 == 0 or length < 0.12           # too fast for on/off: flashes only
+                on = idx % 2 == 0 or length < 0.19           # too fast for on/off: flashes only
                 if on:
                     st["rise_n"] = st.get("rise_n", 0) + 1
                     whiter = sat * (1.0 - 0.75 * max(0.0, riser - 0.5) * 2) * (0.75 if st["rise_n"] % 2 else 1.0)
@@ -315,7 +315,7 @@ class Preset:
             last = st.get("zone_sent")
             moved = last is None or abs(want[2] - last[2]) >= 6 or abs(((want[0] - last[0] + 128) % 256) - 128) >= 3 \
                 or abs(want[1] - last[1]) >= 10
-            if mode != "pulse" and moved and now - st.get("last_sent", 0.0) >= 0.16:
+            if mode != "pulse" and moved and now - st.get("last_sent", 0.0) >= 0.3:
                 st["zone_sent"] = want
                 h_, s_, b_ = eased(*want)
                 send(h_, s_, b_, delta=(0, 0, 0), speed=60)
@@ -385,7 +385,7 @@ class Preset:
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
             # color (light) -> on/off strobing on AND between the kicks
-            st["strobe"] = [(now + 0.12, (hue, sat, 45 * dim))]      # down to a dim glow, not black
+            st["strobe"] = [(now + 0.19, (hue, sat, 45 * dim))]      # down to a dim glow, not black
             if beat_len >= 0.36:
                 off = (hue, 0, 255 * dim) if heavy else (hue + sway, sat * 0.6, 200 * dim)
                 st["strobe"].append((now + beat_len / 2, off))
@@ -436,15 +436,15 @@ class Preset:
             glow = max(12.0, max(zone_rgb))
         since = now - st.get("kick_t", -10.0)
         level = max(glow, st.get("kick_level", 0) * math.exp(-since / getattr(self, "tv_fade_tau", 0.3)))    # 3 soft steps down
-        if target is not None and target[0] - tv.LATENCY - now < 0.15:
-            return                    # a kick flash goes out within 0.15 s: don't make it wait
+        if target is not None and target[0] - tv.LATENCY - now < 0.22:
+            return                    # a kick flash goes out soon: keep the TV free for it
         last = st.get("last_bri", 0)
         gliding = bool(st.get("ease"))
         hue_moved = False
         if zone_rgb is not None and st.get("shown"):
             z_h = colorsys.rgb_to_hsv(*(c / 255 for c in zone_rgb))[0] * 255
             hue_moved = abs(((z_h - st["shown"][0] + 128) % 256) - 128) >= 6   # the strip's colors roll on
-        min_gap = 0.2 if gliding else (0.18 if hue_moved and abs(level - last) < 12 else 0.12)
+        min_gap = 0.25 if gliding else (0.3 if hue_moved and abs(level - last) < 12 else 0.2)
         if now - st.get("last_sent", 0.0) < min_gap or \
                 (not gliding and not hue_moved and abs(level - last) < (20 if since < 1.0 else 12)):
             return                                           # small change / keep the TV's rate

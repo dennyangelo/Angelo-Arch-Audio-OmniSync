@@ -150,7 +150,8 @@ class AmbilightColor:
     """Non-blocking Ambilight color: set() records the wanted config, a worker thread sends the
     latest one (one fresh connection per request: the TV drops keep-alive), max ~25 changes/s."""
 
-    MIN_INTERVAL = 0.12     # counted from the START of a request: max ~8 requests/s (the TV chokes above)
+    MIN_INTERVAL = 0.19     # from the START of a request: max ~5/s. ~8/s for an hour or two crashed
+                            # the TV's API server twice (port 1925 dead until a power cycle)
     LATENCY = 0.15          # s from 'send' to visible light (WiFi + the TV); flashes go out this early
 
     def __init__(self, tv, log, latency=None):
