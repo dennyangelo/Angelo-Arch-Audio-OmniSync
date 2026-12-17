@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""FX director: drives the LedFx desk devices (and TV virtual) with a preset.
+
+Started by angelo.py in the background. Listens to LedFx_Bus, tracks kicks,
+tempo and drops, and lets the chosen preset (presets.py) update the LedFx
+effects. Log: ~/.cache/angelo/logs/fx_director.log
+"""
+
+import argparse
+import signal
+import sys
+import time
+
+from angelo_common import (
+    LedFxError, ledfx_request, load_settings, load_stock_effects, palette_for,
+    read_background, setup_logging, split_list,
+)
+from audio_monitor import AudioLevelMonitor, BeatTracker
+from presets import PRESETS, PresetContext, create_preset
+
+log = setup_logging("fx_director")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preset", default="default", choices=sorted(PRESETS))
+    parser.add_argument("--color", default="purple")
+    parser.add_argument("--bg", action="store_true", help="use the --bg background glow from settings.conf")
+    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--fps", type=float, default=35.0)
+    parser.add_argument("--desk", default="", help="comma separated LedFx virtual ids to drive")
+    parser.add_argument("--tv", default="", help="LedFx virtual id of the TV (empty = leave the TV alone)")
+    return parser.parse_args()
+
+
+def wait_for_ledfx(seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            return ledfx_request("GET", "/virtuals", timeout=0.4).get("virtuals", {})
+        except LedFxError:
+            time.sleep(0.2)
+    return None
+
+
+def main():
+    args = parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    settings = load_settings()
+    bg_hex, bg_brightness = read_background(settings, args.bg)
+    background_targets = [t.lower() for t in split_list(settings.get("background", "devices"))]
+
+    virtuals = wait_for_ledfx(20)
+    if virtuals is None:
+        log.error("LedFx API (127.0.0.1:8888) did not come up within 20 s; desk effects not applied")
+        return 1
+
+    desk = [v for v in split_list(args.desk) if v in virtuals]
+    missing = [v for v in split_list(args.desk) if v not in virtuals]
+    if missing:
+        log.warning("These virtuals are in config/ledfx_stock.json but not in LedFx: %s", missing)
+    tv = args.tv if args.tv in virtuals else None
+
+    ctx = PresetContext(
+        palette=palette_for(args.color), color_name=args.color,
+        background_enabled=args.bg, background_hex=bg_hex, background_brightness=bg_brightness,
+        background_targets=background_targets, speed=args.speed,
+        desk_virtuals=desk, tv_virtual=tv, stock_effects=load_stock_effects(), logger=log,
+    )
+    preset = create_preset(args.preset)
+    log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f desk=%s tv=%s",
+             args.preset, args.color, args.bg, bg_hex, bg_brightness, args.speed, desk, tv)
+    preset.start(ctx)
+
+    monitor = AudioLevelMonitor(logger=log).start()
+    beats = BeatTracker(monitor.levels)
+    frame_seconds = 1.0 / max(10.0, args.fps)
+    while True:
+        now = time.time()
+        tempo_mult, climax_level, kick_onset = beats.update(now)
+        try:
+            preset.on_frame(ctx, tempo_mult, climax_level, kick_onset, now)
+        except Exception:  # noqa: BLE001 - keep the lights running, but record it
+            log.exception("Preset %s failed on a frame", args.preset)
+            time.sleep(1.0)
+        time.sleep(frame_seconds)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        log.exception("fx_director crashed")
+        sys.exit(1)

@@ -1,20 +1,30 @@
+#!/usr/bin/env python3
+"""Govee H6125 BLE bridge: LedFx DDP (udp 4048) -> Govee segment colors over Bluetooth LE.
+
+Started by angelo.py with ~/govee-env/bin/python (needs bleak).
+  --color=<name>   palette (see angelo colors)
+  --fast           60 FPS instead of 35 (set per device: govee_fast in devices.conf)
+  --speed=<x>      FX movement speed, 1.0 = normal (settings.conf [fx] speed)
+  --off            only switch the strip off
+Log: ~/.cache/angelo/logs/govee.log
+"""
+
 import asyncio
 import colorsys
-import json
 import math
-import os
-import re
 import socket
-import struct
-import subprocess
 import sys
-import threading
 import time
-import urllib.request
 from collections import defaultdict, deque
+
 from bleak import BleakClient
 
-MAC_ADDRESS = "D4:AD:FC:6C:F4:D2"
+from angelo_common import PALETTES, load_settings, setup_logging
+from audio_monitor import AudioLevelMonitor
+
+log = setup_logging("govee")
+
+MAC_ADDRESS = load_settings().get("govee", "mac").strip()
 WRITE_UUID = "00010203-0405-0607-0809-0a0b0c0d2b11"
 UDP_PORT = 4048
 
@@ -24,46 +34,9 @@ MAX_PACKETS_PER_FRAME = 4 if FAST_MODE else 3
 COLOR_THRESHOLD = 8
 SWITCH_FADE_SEC = 0.55
 
-BASE_PALETTES = {
-    "geel":   ((102, 58, 0),    (255, 178, 0),   (255, 255, 255)),
-    "oranje": ((110, 26, 0),   (255, 95, 0),    (255, 255, 255)),
-    "rood":   ((90, 0, 0),     (255, 0, 0),     (255, 255, 255)),
-    "roze":   ((100, 0, 58),   (255, 10, 150),  (255, 255, 255)),
-    "paars":  ((72, 12, 130), (168, 45, 255), (255, 255, 255)),
-    "blauw":  ((0, 14, 125),   (0, 80, 255),    (255, 255, 255)),
-    "cyaan":  ((0, 75, 105),   (0, 225, 255),   (255, 255, 255)),
-    "groen":  ((0, 88, 8),     (0, 255, 40),    (255, 255, 255)),
-}
-
-PALETTES = {
-    **BASE_PALETTES,
-    "yellow": BASE_PALETTES["geel"],
-    "orange": BASE_PALETTES["oranje"],
-    "red":    BASE_PALETTES["rood"],
-    "pink":   BASE_PALETTES["roze"],
-    "purple": BASE_PALETTES["paars"],
-    "blue":   BASE_PALETTES["blauw"],
-    "cyan":   BASE_PALETTES["cyaan"],
-    "green":  BASE_PALETTES["groen"],
-}
-
-ACTIVE_PALETTE = PALETTES.get("purple", ((72, 12, 130), (168, 45, 255), (255, 255, 255)))
+ACTIVE_PALETTE = PALETTES["purple"]
 ACTIVE_COLOR_NAME = "geen"
-BG_HEX = "#544950"
-BG_BRIGHTNESS = 0.40
-for arg in sys.argv:
-    if arg.startswith("--bg="):
-        val = arg.split("=", 1)[1].strip()
-        if val.startswith("#") and len(val) == 7:
-            BG_HEX = val
-        elif val.lower() in ("off", "black", "zwart", "none"):
-            BG_HEX = "#544950"
-            BG_BRIGHTNESS = 0.40
-    elif arg.startswith("--bg-bright="):
-        try:
-            BG_BRIGHTNESS = max(0.0, min(1.0, float(arg.split("=", 1)[1])))
-        except ValueError:
-            pass
+FX_SPEED = 1.0
 for idx, arg in enumerate(sys.argv[1:], start=1):
     val = None
     if arg.startswith("--color="):
@@ -75,70 +48,20 @@ for idx, arg in enumerate(sys.argv[1:], start=1):
     if val and val in PALETTES:
         ACTIVE_PALETTE = PALETTES[val]
         ACTIVE_COLOR_NAME = val
+    if arg.startswith("--speed="):
+        try:
+            FX_SPEED = max(0.25, min(3.0, float(arg.split("=", 1)[1])))
+        except ValueError:
+            log.warning("Ignoring invalid %s (expected a number like 1.0)", arg)
 
 def smoothstep(t):
     t = max(0.0, min(1.0, t))
     return t * t * (3.0 - 2.0 * t)
 
-AUDIO_STATE = {
-    "rms": 0.0,
-    "sub_808": 0.0,
-    "kick_punch": 0.0,
-    "mid_high": 0.0,
-    "active": False,
-}
+# Live audio band levels from LedFx_Bus (rms, sub_808, kick_punch, mid_high, active)
+AUDIO_MONITOR = AudioLevelMonitor(logger=log)
+AUDIO_STATE = AUDIO_MONITOR.levels
 
-def start_real_audio_monitor():
-    def worker():
-        try:
-            cmd = [
-                "parec", "--device=LedFx_Bus.monitor",
-                "--format=s16le", "--rate=16000", "--channels=1",
-                "--latency-msec=12", "--property=node.dont-reconnect=true"
-            ]
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            chunk_bytes = 512
-            lp_sub = 0.0
-            lp_kick = 0.0
-            alpha_sub = 0.028
-            alpha_kick = 0.068
-
-            while True:
-                raw = proc.stdout.read(chunk_bytes)
-                if not raw or len(raw) < chunk_bytes:
-                    break
-                samples = struct.unpack("<256h", raw)
-                sum_sq = 0.0
-                sub_sq = 0.0
-                punch_sq = 0.0
-                high_sq = 0.0
-                for s in samples:
-                    x = s / 32768.0
-                    sum_sq += x * x
-                    lp_sub += alpha_sub * (x - lp_sub)
-                    lp_kick += alpha_kick * (x - lp_kick)
-                    sub_sq += lp_sub * lp_sub
-                    band_punch = lp_kick - lp_sub
-                    punch_sq += band_punch * band_punch
-                    band_high = x - lp_kick
-                    high_sq += band_high * band_high
-
-                rms = math.sqrt(sum_sq / 256.0)
-                sub_808 = math.sqrt(sub_sq / 256.0) * 3.1
-                kick_punch = math.sqrt(punch_sq / 256.0) * 3.4
-                mid_high = math.sqrt(high_sq / 256.0)
-
-                if rms > 0.0015:
-                    AUDIO_STATE["rms"] = rms
-                    AUDIO_STATE["sub_808"] = sub_808
-                    AUDIO_STATE["kick_punch"] = kick_punch
-                    AUDIO_STATE["mid_high"] = mid_high
-                    AUDIO_STATE["active"] = True
-        except Exception:
-            AUDIO_STATE["active"] = False
-
-    t = threading.Thread(target=worker, daemon=True)
-    t.start()
 
 def lerp_color(c1, c2, t):
     t = max(0.0, min(1.0, t))
@@ -161,24 +84,12 @@ def shift_hue_within_palette(rgb, zone_group, frame_counter, tempo_mult, energy_
     max_swing = 0.016 if (0.11 <= h <= 0.22) else 0.030
     swing = (max_swing * 0.65) + (max_swing * 0.55 * energy_boost)
     # Groepeer per 3 LEDs zodat BLE-pakketten samengevoegd worden (veel hogere echte FPS!)
-    wave = math.sin(frame_counter * 1.15 * tempo_mult + zone_group * 1.4)
+    wave = math.sin(frame_counter * 1.15 * tempo_mult * FX_SPEED + zone_group * 1.4)
     h_shifted = (h + wave * swing) % 1.0
     nr, ng, nb = colorsys.hsv_to_rgb(h_shifted, s, v)
     return (int(nr * 255), int(ng * 255), int(nb * 255))
 
-def map_to_palette(r, g, b):
-    if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
-        return r, g, b
-    lum = max(r, g, b) / 255.0
-    c_dark, c_mid, c_light = ACTIVE_PALETTE
-    if lum < 0.60:
-        t = lum / 0.60
-        return lerp_color((0, 0, 0), c_dark, t / 0.35) if t < 0.35 else lerp_color(c_dark, c_mid, (t - 0.35) / 0.65)
-    else:
-        t = smoothstep((lum - 0.60) / 0.40)
-        return lerp_color(c_mid, c_light, t)
-
-def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
+def map_pixel_to_strip_color(r, g, b, kick_env, sub_glow, climax_level, dim_scale, pixel_idx, frame_counter, strobe_on, tempo_mult):
     if ACTIVE_PALETTE is None or (r == 0 and g == 0 and b == 0):
         return r, g, b, 0.0
 
@@ -209,121 +120,7 @@ def map_to_govee_palette(r, g, b, kick_env, sub_glow, climax_level, dim_scale, p
 
     return base_col[0], base_col[1], base_col[2], white_amount
 
-def map_hex(hex_str):
-    h = hex_str.lstrip("#")
-    if len(h) != 6:
-        return hex_str
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    nr, ng, nb = map_to_palette(r, g, b)
-    return f"#{nr:02x}{ng:02x}{nb:02x}"
-
-def map_rgb_str(match):
-    r, g, b = int(match.group(1)), int(match.group(2)), int(match.group(3))
-    nr, ng, nb = map_to_palette(r, g, b)
-    return f"rgb({nr}, {ng}, {nb})"
-
-def put_ledfx_effect(base, vid, etype, cfg, timeout=0.6):
-    payload = json.dumps({"type": etype, "config": cfg}).encode("utf-8")
-    put_req = urllib.request.Request(
-        f"{base}/{vid}/effects",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="PUT"
-    )
-    urllib.request.urlopen(put_req, timeout=timeout)
-
-def build_dynamic_white_gradient(hex_dark, hex_mid, climax_level):
-    if climax_level >= 0.55:
-        return (
-            f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 12%, {hex_mid} 24%, #ffffff 32%, "
-            f"{BG_HEX} 37%, {hex_mid} 48%, #ffffff 58%, {hex_dark} 66%, #ffffff 76%, {BG_HEX} 81%, {hex_mid} 90%, #ffffff 100%)"
-        )
-    elif climax_level >= 0.28:
-        return (
-            f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 18%, {hex_mid} 42%, #ffffff 52%, "
-            f"{BG_HEX} 57%, {hex_mid} 72%, #ffffff 84%, {hex_dark} 92%, #ffffff 100%)"
-        )
-    else:
-        return f"linear-gradient(90deg, {BG_HEX} 0%, {hex_dark} 20%, {hex_mid} 74%, #ffffff 100%)"
-
-def build_mouse_gradient(hex_dark, hex_mid, climax_level):
-    if climax_level >= 0.70:
-        return f"linear-gradient(90deg, {hex_mid} 0%, #ffffff 45%, {hex_dark} 75%, #ffffff 100%)"
-    return f"linear-gradient(90deg, {hex_mid} 0%, {hex_mid} 55%, #ffffff 100%)"
-
-def wait_and_sync_ledfx_devices(tempo_mult=1.0, climax_level=0.0):
-    for _ in range(30):
-        try:
-            urllib.request.urlopen("http://127.0.0.1:8888/api/virtuals", timeout=0.3)
-            break
-        except Exception:
-            time.sleep(0.25)
-    sync_ledfx_devices_color(tempo_mult, climax_level)
-
-def sync_ledfx_devices_color(tempo_mult=1.0, climax_level=0.0):
-    stock_file = os.path.expanduser("~/ledfx_stock.json")
-    base = "http://" + "127.0.0.1" + ":8888/api/virtuals"
-    if not os.path.exists(stock_file):
-        return
-    try:
-        with open(stock_file, "r") as sf:
-            stock_data = json.load(sf)
-
-
-        c_dark, c_mid, _ = ACTIVE_PALETTE
-        hex_dark = f"#{c_dark[0]:02x}{c_dark[1]:02x}{c_dark[2]:02x}"
-        hex_mid = f"#{c_mid[0]:02x}{c_mid[1]:02x}{c_mid[2]:02x}"
-
-        dyn_grad = build_dynamic_white_gradient(hex_dark, hex_mid, climax_level)
-        mouse_grad = build_mouse_gradient(hex_dark, hex_mid, climax_level)
-
-        for vid, eff in stock_data.items():
-            if vid == "govee-h6125":
-                continue
-            orig_type = eff.get("type")
-            if not orig_type:
-                continue
-
-            is_logo = ("logo" in vid.lower())
-            is_keyboard = ("keyboard" in vid.lower() and not is_logo)
-            cfg = eff.get("config", {}).copy()
-
-            if "gradient_name" in cfg:
-                cfg["gradient_name"] = ""
-
-            if is_logo or not is_keyboard:
-                etype = "wavelength"
-                cfg["gradient"] = (
-                    f"linear-gradient(90deg, {hex_dark} 0%, {hex_mid} 38%, #ffffff 74%, #ffffff 100%)"
-                    if climax_level >= 0.35 else
-                    f"linear-gradient(90deg, {hex_dark} 0%, {hex_mid} 55%, #ffffff 92%, {hex_dark} 100%)"
-                )
-                cfg["gradient_roll"] = round((2.4 + climax_level * 6.5) * tempo_mult, 2)
-                cfg["blur"] = 0.0 if is_logo else 1.45
-                cfg["brightness"] = 1.0
-                cfg["mirror"] = False
-                cfg["flip"] = False
-                cfg["diag"] = True
-                cfg["rgb_mix"] = 0
-                cfg["background_color"] = hex_dark
-                cfg["background_brightness"] = round(min(0.60, 0.32 + climax_level * 0.25), 2)
-            else:
-                etype = "wavelength"
-                cfg["gradient"] = dyn_grad
-                cfg["gradient_roll"] = round((4.5 + climax_level * 14.5) * tempo_mult, 2)
-                cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
-                cfg["brightness"] = 1.0
-                cfg["background_color"] = BG_HEX
-                cfg["background_brightness"] = round(min(1.0, BG_BRIGHTNESS + climax_level * 0.15), 2)
-
-            put_ledfx_effect(base, vid, etype, cfg)
-
-        if tempo_mult == 1.0 and climax_level == 0.0:
-            print(f"Kleur {ACTIVE_COLOR_NAME} + snelle BLE witte punch actief!", flush=True)
-    except Exception as e:
-        print(f"API fout: {e}", flush=True)
-
-def build_packet(bytes_list):
+def build_govee_packet(bytes_list):
     cmd = bytearray(bytes_list + [0x00] * (19 - len(bytes_list)))
     checksum = 0
     for byte in cmd:
@@ -331,17 +128,17 @@ def build_packet(bytes_list):
     cmd.append(checksum)
     return cmd
 
-def build_mask_color(r, g, b, mask):
+def build_segment_color_packet(r, g, b, mask):
     mask_low = mask & 0xFF
     mask_high = (mask >> 8) & 0xFF
-    return build_packet([0x33, 0x05, 0x15, 0x01, r, g, b, 0x00, 0x00, 0x00, 0x00, 0x00, mask_low, mask_high])
+    return build_govee_packet([0x33, 0x05, 0x15, 0x01, r, g, b, 0x00, 0x00, 0x00, 0x00, 0x00, mask_low, mask_high])
 
 def color_diff(c1, c2):
     if c1 is None or c2 is None:
         return 999
     return abs(c1[0] - c2[0]) + abs(c1[1] - c2[1]) + abs(c1[2] - c2[2])
 
-async def force_ble_release():
+async def release_stale_ble_connection():
     try:
         proc = await asyncio.create_subprocess_exec(
             "bluetoothctl", "disconnect", MAC_ADDRESS,
@@ -353,42 +150,49 @@ async def force_ble_release():
     except Exception:
         pass
 
-async def safe_write(client, packet):
+async def write_ble_packet(client, packet):
     await asyncio.wait_for(client.write_gatt_char(WRITE_UUID, packet, response=False), timeout=0.20)
 
-async def turn_off_strip():
-    await force_ble_release()
+async def turn_strip_off():
+    await release_stale_ble_connection()
     try:
         async with BleakClient(MAC_ADDRESS, timeout=4.0) as client:
-            await safe_write(client, build_packet([0x33, 0x01, 0x00]))
+            await write_ble_packet(client, build_govee_packet([0x33, 0x01, 0x00]))
             await asyncio.sleep(0.15)
-            print("Govee H6125 uitgezet.", flush=True)
+            log.info("Govee H6125 switched off.")
     except Exception as e:
-        print(f"Kon strip niet uitzetten ({type(e).__name__})", flush=True)
+        log.error("Could not switch the Govee strip off (%s: %s). Is it powered and in Bluetooth range? MAC %s",
+                  type(e).__name__, e, MAC_ADDRESS)
 
-async def main():
-    start_real_audio_monitor()
-    wait_and_sync_ledfx_devices(1.0, 0.0)
-
+async def run_strip_bridge():
     if "--off" in sys.argv:
-        await turn_off_strip()
+        await turn_strip_off()
         return
+
+    AUDIO_MONITOR.start()
 
     sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-    sock.bind(("::", UDP_PORT))
+    try:
+        sock.bind(("::", UDP_PORT))
+    except OSError as e:
+        log.error("Cannot listen on udp %d (%s). Another Govee bridge still running? Try: angelo off", UDP_PORT, e)
+        return
     sock.setblocking(False)
+    log.info("Govee bridge: color=%s fps=%d speed=%.2f mac=%s", ACTIVE_COLOR_NAME, MAX_FPS, FX_SPEED, MAC_ADDRESS)
+    failed_connects = 0
 
     while True:
         try:
-            await force_ble_release()
-            print(f"Verbinden met H6125 ({MAC_ADDRESS})...", flush=True)
+            await release_stale_ble_connection()
+            log.info("Connecting to H6125 (%s)...", MAC_ADDRESS)
             async with BleakClient(MAC_ADDRESS, timeout=4.5) as client:
                 await asyncio.sleep(0.15)
-                await safe_write(client, build_packet([0x33, 0x01, 0x01]))
+                await write_ble_packet(client, build_govee_packet([0x33, 0x01, 0x01]))
                 await asyncio.sleep(0.1)
-                print(f"Verbonden! Kleur: {ACTIVE_COLOR_NAME} | High-FPS BLE White Punch ({MAX_FPS} FPS)...", flush=True)
+                log.info("Connected. Color: %s | BLE white punch at %d FPS", ACTIVE_COLOR_NAME, MAX_FPS)
+                failed_connects = 0
 
                 connect_time = time.time()
                 last_sent = 0
@@ -415,8 +219,6 @@ async def main():
                 sub_glow = 0.0
                 climax_level = 0.0
                 dim_scale = 0.55
-                last_ledfx_push = 0.0
-                last_pushed_bucket = -1
 
                 while client.is_connected:
                     now = time.time()
@@ -536,16 +338,7 @@ async def main():
                         else:
                             climax_level = climax_level + (raw_climax - climax_level) * 0.09
 
-                        climax_bucket = 2 if climax_level >= 0.55 else (1 if climax_level >= 0.35 else 0)
-                        if ACTIVE_PALETTE is not None and (now - last_ledfx_push) >= 1.1:
-                            if climax_bucket != last_pushed_bucket:
-                                asyncio.get_running_loop().run_in_executor(
-                                    None, sync_ledfx_devices_color, round(tempo_mult, 2), round(climax_level, 2)
-                                )
-                                last_pushed_bucket = climax_bucket
-                                last_ledfx_push = now
-
-                        strobe_hz = (24.0 + climax_level * 22.0) * tempo_mult
+                        strobe_hz = (24.0 + climax_level * 22.0) * tempo_mult * FX_SPEED
                         strobe_phase = (strobe_phase + dt * strobe_hz) % 1.0
                         strobe_on = strobe_phase < 0.50
 
@@ -559,7 +352,7 @@ async def main():
                         for i in range(num_pixels):
                             idx = 10 + (i * 3)
                             raw_targets.append(
-                                map_to_govee_palette(
+                                map_pixel_to_strip_color(
                                     latest_data[idx], latest_data[idx+1], latest_data[idx+2],
                                     kick_env, sub_glow, climax_level, dim_scale, i, frame_counter, strobe_on, tempo_mult
                                 )
@@ -625,17 +418,27 @@ async def main():
                                     mask |= (1 << i)
                                 prev_pixels[i] = actual_rgb
 
-                            await safe_write(client, build_mask_color(q_rgb[0], q_rgb[1], q_rgb[2], mask))
+                            await write_ble_packet(client, build_segment_color_packet(q_rgb[0], q_rgb[1], q_rgb[2], mask))
                             sent_count += 1
 
                         last_sent = now
 
                     await asyncio.sleep(0.002)
 
-            print("Verbinding verbroken, opnieuw proberen...", flush=True)
+            log.warning("Bluetooth connection lost, reconnecting...")
             await asyncio.sleep(0.5)
         except Exception as e:
-            print(f"Herstellen ({type(e).__name__})...", flush=True)
+            failed_connects += 1
+            level = log.error if failed_connects in (1, 10) or failed_connects % 50 == 0 else log.info
+            level("Connect/send failed (%s: %s), attempt %d. Strip on and in range? MAC %s",
+                  type(e).__name__, e, failed_connects, MAC_ADDRESS)
             await asyncio.sleep(0.6)
 
-asyncio.run(main())
+if __name__ == "__main__":
+    try:
+        asyncio.run(run_strip_bridge())
+    except KeyboardInterrupt:
+        pass
+    except Exception:
+        log.exception("Govee bridge crashed")
+        sys.exit(1)

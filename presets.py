@@ -1,0 +1,341 @@
+"""Light presets for the LedFx desk devices (keyboard, mouse) and the TV.
+
+A preset decides which LedFx effect every driven virtual gets and how it
+changes with the music. fx_director.py calls:
+
+    preset.start(ctx)                                   once, right after LedFx is up
+    preset.on_frame(ctx, tempo_mult, climax, kick, now) ~35-60x per second
+
+The Govee strip is not driven from here: govee_ledfx.py renders that one itself.
+
+ADDING A PRESET
+    1. Write a class below that subclasses Preset (copy DynamicPreset as a start).
+    2. Give it a unique `name` and a one-line `description`.
+    3. Add it to PRESETS at the bottom of this file.
+    It is then usable as:  angelo <name> <device> [color] [--bg]
+"""
+
+import time
+
+from angelo_common import LedFxError, rgb_to_hex, set_virtual_effect
+
+MAX_GRADIENT_ROLL = 10.0  # LedFx schema maximum
+
+
+class PresetContext:
+    """Everything a preset needs to know about the current angelo run."""
+
+    def __init__(self, palette, color_name, background_enabled, background_hex, background_brightness,
+                 background_targets, speed, desk_virtuals, tv_virtual, stock_effects, logger):
+        self.background_enabled = background_enabled  # the --bg flag
+        self.palette = palette                      # (dark, mid, light) RGB tuples
+        self.color_name = color_name
+        self.background_hex = background_hex        # settings.conf: [background] color or off_color
+        self.background_brightness = background_brightness
+        self.background_targets = background_targets  # virtual id substrings that get the bg glow
+        self.speed = speed                          # [fx] speed / --speed, 1.0 = normal
+        self.desk_virtuals = desk_virtuals          # keyboard, mouse, ...
+        self.tv_virtual = tv_virtual                # None when noleds / TV disabled
+        self.stock_effects = stock_effects          # config/ledfx_stock.json
+        self.logger = logger
+
+    @property
+    def hex_dark(self):
+        return rgb_to_hex(self.palette[0])
+
+    @property
+    def hex_mid(self):
+        return rgb_to_hex(self.palette[1])
+
+    def gets_background(self, virtual_id):
+        """True when --bg is on and this virtual is listed in [background] devices."""
+        if not self.background_enabled:
+            return False
+        vid = virtual_id.lower()
+        return any(target in vid for target in self.background_targets)
+
+    def stock_config(self, virtual_id):
+        cfg = dict((self.stock_effects.get(virtual_id) or {}).get("config", {}))
+        if "gradient_name" in cfg:
+            cfg["gradient_name"] = ""
+        return cfg
+
+    def push(self, virtual_id, effect_type, config):
+        try:
+            set_virtual_effect(virtual_id, effect_type, config, timeout=0.8)
+            return True
+        except LedFxError as exc:
+            self.logger.warning("Could not set %s on %s: %s", effect_type, virtual_id, exc)
+            return False
+
+
+def is_keyboard(virtual_id):
+    vid = virtual_id.lower()
+    return "keyboard" in vid and "logo" not in vid
+
+
+def clamp_roll(value):
+    return round(max(0.0, min(MAX_GRADIENT_ROLL, value)), 2)
+
+
+class Preset:
+    name = ""
+    description = ""
+
+    def start(self, ctx):
+        raise NotImplementedError
+
+    def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
+        raise NotImplementedError
+
+
+# ---------------------------------------------------------------------------
+# default: the original angelo look (moved here from govee_ledfx.py)
+# ---------------------------------------------------------------------------
+class DefaultPreset(Preset):
+    name = "default"
+    description = "Smooth wavelength in your color, white peaks; heats up on drops (the classic angelo look)"
+
+    MIN_SECONDS_BETWEEN_PUSHES = 1.1
+
+    def __init__(self):
+        self.last_push = 0.0
+        self.last_bucket = -1
+
+    @staticmethod
+    def climax_bucket(climax_level):
+        return 2 if climax_level >= 0.55 else (1 if climax_level >= 0.35 else 0)
+
+    def keyboard_gradient(self, ctx, climax_level):
+        bg, dark, mid = ctx.background_hex, ctx.hex_dark, ctx.hex_mid
+        if climax_level >= 0.55:
+            return (f"linear-gradient(90deg, {bg} 0%, {dark} 12%, {mid} 24%, #ffffff 32%, "
+                    f"{bg} 37%, {mid} 48%, #ffffff 58%, {dark} 66%, #ffffff 76%, {bg} 81%, {mid} 90%, #ffffff 100%)")
+        if climax_level >= 0.28:
+            return (f"linear-gradient(90deg, {bg} 0%, {dark} 18%, {mid} 42%, #ffffff 52%, "
+                    f"{bg} 57%, {mid} 72%, #ffffff 84%, {dark} 92%, #ffffff 100%)")
+        return f"linear-gradient(90deg, {bg} 0%, {dark} 20%, {mid} 74%, #ffffff 100%)"
+
+    def apply_colors(self, ctx, tempo_mult, climax_level, virtual_ids):
+        dark, mid = ctx.hex_dark, ctx.hex_mid
+        for vid in virtual_ids:
+            cfg = ctx.stock_config(vid)
+            if is_keyboard(vid):
+                cfg["gradient"] = self.keyboard_gradient(ctx, climax_level)
+                cfg["gradient_roll"] = clamp_roll((4.5 + climax_level * 14.5) * tempo_mult * ctx.speed)
+                cfg["blur"] = round(max(0.10, 0.78 - climax_level * 0.65), 2)
+                cfg["brightness"] = 1.0
+                cfg["background_color"] = ctx.background_hex
+                cfg["background_brightness"] = round(min(1.0, ctx.background_brightness + climax_level * 0.15), 2)
+            else:
+                is_logo = "logo" in vid.lower()
+                cfg["gradient"] = (
+                    f"linear-gradient(90deg, {dark} 0%, {mid} 38%, #ffffff 74%, #ffffff 100%)"
+                    if climax_level >= 0.35 else
+                    f"linear-gradient(90deg, {dark} 0%, {mid} 55%, #ffffff 92%, {dark} 100%)"
+                )
+                cfg["gradient_roll"] = clamp_roll((2.4 + climax_level * 6.5) * tempo_mult * ctx.speed)
+                cfg["blur"] = 0.0 if is_logo else 1.45
+                cfg["brightness"] = 1.0
+                cfg["mirror"] = False
+                cfg["flip"] = False
+                cfg["diag"] = True
+                cfg["rgb_mix"] = 0
+                if ctx.gets_background(vid):
+                    cfg["background_color"] = ctx.background_hex
+                    cfg["background_brightness"] = round(min(1.0, ctx.background_brightness + climax_level * 0.15), 2)
+                else:
+                    cfg["background_color"] = dark
+                    cfg["background_brightness"] = round(min(0.60, 0.32 + climax_level * 0.25), 2)
+            ctx.push(vid, "wavelength", cfg)
+
+    def all_virtuals(self, ctx):
+        return ctx.desk_virtuals + ([ctx.tv_virtual] if ctx.tv_virtual else [])
+
+    def start(self, ctx):
+        self.apply_colors(ctx, 1.0, 0.0, self.all_virtuals(ctx))
+        self.last_push = time.time()
+        self.last_bucket = 0
+        ctx.logger.info("default preset: color %s applied to %s", ctx.color_name, self.all_virtuals(ctx))
+
+    def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
+        bucket = self.climax_bucket(climax_level)
+        if bucket != self.last_bucket and (now - self.last_push) >= self.MIN_SECONDS_BETWEEN_PUSHES:
+            self.apply_colors(ctx, round(tempo_mult, 2), round(climax_level, 2), self.all_virtuals(ctx))
+            self.last_bucket = bucket
+            self.last_push = now
+
+
+# ---------------------------------------------------------------------------
+# dynamic: Trippy Visualizer blinking, locked to the tempo, in your color
+# ---------------------------------------------------------------------------
+class DynamicPreset(Preset):
+    name = "dynamic"
+    description = ("Super fast tempo-locked blinking (Trippy Visualizer) in your color; "
+                   "switches movement/effect on build-ups and drops")
+
+    MIN_SECONDS_BETWEEN_PUSHES = 0.9
+    MIN_SECONDS_BETWEEN_RETUNES = 2.0
+    TEMPO_CHANGE_TO_RETUNE = 0.12        # tempo_mult units (~15 BPM)
+    KICKS_PER_MOVEMENT_CHANGE = 16      # ~4 bars of four-on-the-floor
+    LEDFX_FPS = 60.0
+
+    STAGE_GROOVE, STAGE_BUILD, STAGE_DROP = "groove", "build", "drop"
+    STROBE_STEPS = ["1/2 (.-. )", "1/4 (.o. )", "1/8 (◉◡◉ )", "1/16 (◉﹏◉ )"]
+
+    def __init__(self):
+        self.default_for_tv = DefaultPreset()
+        self.last_push = 0.0
+        self.pushed_tempo = 1.0
+        self.pushed_layout = None
+        self.movement_variant = 0
+        self.kicks_since_movement_change = 0
+        self.stage = self.STAGE_GROOVE
+
+    # --- helpers --------------------------------------------------------
+    def stage_for(self, climax_level):
+        if climax_level >= 0.55:
+            return self.STAGE_DROP
+        if climax_level >= 0.35:
+            return self.STAGE_BUILD
+        return self.STAGE_GROOVE
+
+    def flash_decay(self, tempo_mult, speed, beat_fraction):
+        """blade_power_plus fades each frame by (decay/2 + 0.45). Pick decay so a
+        flash is down to 10% after `beat_fraction` of one beat: short, sharp
+        blinks that line up with the tempo instead of smearing into each other."""
+        beat_seconds = 0.468 / max(0.5, tempo_mult)
+        frames = max(2.0, beat_seconds * beat_fraction / max(0.25, speed) * self.LEDFX_FPS)
+        per_frame = 0.1 ** (1.0 / frames)
+        return round(max(0.0, min(1.0, (per_frame - 0.45) * 2.0)), 2)
+
+    def strobe_frequency(self, tempo_mult, speed, extra_steps=0):
+        """Beat-synced strobe: 1/4 = once per beat. Faster songs/speed -> 1/8."""
+        step = 1
+        if tempo_mult * speed >= 1.25:
+            step += 1
+        if speed <= 0.6:
+            step -= 1
+        step = max(0, min(len(self.STROBE_STEPS) - 1, step + extra_steps))
+        return self.STROBE_STEPS[step]
+
+    def gradient(self, ctx):
+        dark, mid = ctx.hex_dark, ctx.hex_mid
+        if self.movement_variant % 2 == 0:
+            return f"linear-gradient(90deg, {dark} 0%, {mid} 40%, {mid} 70%, #ffffff 100%)"
+        return f"linear-gradient(90deg, {mid} 0%, #ffffff 30%, {dark} 60%, {mid} 100%)"
+
+    def background(self, ctx, vid):
+        # Keyboard: always the [background] glow (off_color without --bg), like the default preset.
+        if is_keyboard(vid) or ctx.gets_background(vid):
+            return ctx.background_hex, ctx.background_brightness
+        return "#000000", 0.0
+
+    def desk_effect(self, ctx, vid, stage, tempo_mult):
+        keyboard = is_keyboard(vid)
+        flip = self.movement_variant in (1, 2)
+        bg_hex, bg_bright = self.background(ctx, vid)
+        common = {
+            "gradient": self.gradient(ctx),
+            "brightness": 1.0,
+            "background_color": bg_hex,
+            "background_brightness": bg_bright,
+            "flip": flip,
+            "fix_hues": True,
+        }
+        if stage == self.STAGE_DROP:
+            cfg = dict(common)
+            cfg.update({
+                "strobe_frequency": self.strobe_frequency(tempo_mult, ctx.speed, 0 if keyboard else 1),
+                "strobe_decay": 4.0,
+                "beat_decay": 2.0,
+                "strobe_pattern": "****",
+                "blur": 1.0 if keyboard else 3.0,
+                "mirror": keyboard,
+                "gradient_roll": clamp_roll(4.0 * tempo_mult * ctx.speed),
+            })
+            cfg.pop("fix_hues", None)
+            return "strobe", cfg
+
+        cfg = dict(common)
+        if keyboard:
+            cfg.update({
+                "frequency_range": "Beat" if stage == self.STAGE_BUILD else "Bass",
+                "mirror": self.movement_variant != 3,
+                "multiplier": 0.75 if stage == self.STAGE_BUILD else 0.57,
+                "blur": 2.3,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.22 if stage == self.STAGE_BUILD else 0.35),
+                "gradient_roll": clamp_roll((3.0 if stage == self.STAGE_GROOVE else 6.0) * tempo_mult * ctx.speed),
+            })
+        else:
+            cfg.update({
+                "frequency_range": "Beat" if stage == self.STAGE_BUILD else "Lows (beat+bass)",
+                "mirror": False,
+                "multiplier": 1.0,
+                "blur": 10.0,
+                "decay": self.flash_decay(tempo_mult, ctx.speed, 0.18 if stage == self.STAGE_BUILD else 0.25),
+                "gradient_roll": clamp_roll(10.0 * min(1.0, tempo_mult * ctx.speed)),
+            })
+        return "blade_power_plus", cfg
+
+    def apply(self, ctx, stage, tempo_mult, climax_level):
+        for vid in ctx.desk_virtuals:
+            effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
+            ctx.push(vid, effect_type, cfg)
+        if ctx.tv_virtual:
+            self.default_for_tv.apply_colors(ctx, tempo_mult, climax_level, [ctx.tv_virtual])
+
+    def retune_tempo(self, ctx, stage, tempo_mult):
+        """Tempo-only change: update just the timing keys in place. No color keys,
+        so LedFx keeps the running effect instead of rebuilding it (no flicker)."""
+        timing_keys = ("decay", "gradient_roll", "strobe_frequency")
+        for vid in ctx.desk_virtuals:
+            effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult)
+            ctx.push(vid, effect_type, {k: v for k, v in cfg.items() if k in timing_keys})
+
+    # --- preset interface ----------------------------------------------
+    def start(self, ctx):
+        self.apply(ctx, self.STAGE_GROOVE, 1.0, 0.0)
+        self.last_push = time.time()
+        self.pushed_tempo = 1.0
+        self.pushed_layout = (self.STAGE_GROOVE, self.movement_variant)
+        ctx.logger.info("dynamic preset: color %s on %s (tv: %s)", ctx.color_name, ctx.desk_virtuals, ctx.tv_virtual)
+
+    def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
+        stage = self.stage_for(climax_level)
+
+        if kick_onset:
+            self.kicks_since_movement_change += 1
+            if self.kicks_since_movement_change >= self.KICKS_PER_MOVEMENT_CHANGE:
+                self.kicks_since_movement_change = 0
+                self.movement_variant = (self.movement_variant + 1) % 4
+
+        if stage != self.stage:
+            # New section of the song: new movement as well.
+            self.movement_variant = (self.movement_variant + 1) % 4
+            self.kicks_since_movement_change = 0
+            self.stage = stage
+
+        since_push = now - self.last_push
+        layout = (stage, self.movement_variant)
+        if layout != self.pushed_layout:
+            # Section / movement change: full effect switch, landing on a kick when possible.
+            if since_push >= self.MIN_SECONDS_BETWEEN_PUSHES and (kick_onset or since_push >= 2.0):
+                self.apply(ctx, stage, tempo_mult, climax_level)
+                ctx.logger.info("dynamic: stage=%s bpm~%d movement=%d", stage, round(128 * tempo_mult), self.movement_variant)
+                self.pushed_layout, self.pushed_tempo, self.last_push = layout, tempo_mult, now
+            return
+
+        # Same section: follow real tempo changes only (hysteresis), on a kick.
+        if (abs(tempo_mult - self.pushed_tempo) >= self.TEMPO_CHANGE_TO_RETUNE
+                and since_push >= self.MIN_SECONDS_BETWEEN_RETUNES and kick_onset):
+            self.retune_tempo(ctx, stage, tempo_mult)
+            ctx.logger.info("dynamic: retuned to bpm~%d (%s)", round(128 * tempo_mult), stage)
+            self.pushed_tempo, self.last_push = tempo_mult, now
+
+
+PRESETS = {preset.name: preset for preset in (DefaultPreset, DynamicPreset)}
+
+
+def create_preset(name):
+    return PRESETS[name]()

@@ -1,0 +1,945 @@
+#!/usr/bin/env python3
+"""angelo: one command for audio output + music-reactive room lights.
+
+    angelo <device> [color] [options]            default preset
+    angelo <preset> <device> [color] [options]   another preset (e.g. dynamic)
+    angelo off
+
+Run 'angelo help' for everything. Called by fish/angelo.fish.
+"""
+
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from angelo_common import (
+    CONFIG_DIR, DEVICES_FILE, ENGLISH_COLOR_NAMES, LOG_DIR, PALETTES, REPO_DIR, SETTINGS_FILE,
+    LedFxError, SettingsError, _new_parser, ledfx_is_up, ledfx_request, load_settings,
+    load_stock_effects, log_file, read_background, read_float, set_virtual_active,
+    set_virtual_effect, setup_logging, split_list,
+)
+from presets import PRESETS
+
+log = setup_logging("angelo")
+
+HOME = Path.home()
+LEDFX_CONFIG = HOME / ".ledfx" / "config.json"
+LEDFX_GOLDEN_CONFIG = HOME / ".ledfx" / "config.json.golden"
+OPENRGB_PORT = 6742
+BUS_SINK = "LedFx_Bus"
+BUS_MONITOR = "LedFx_Bus.monitor"
+MAC_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+
+HELP_WORDS = {"help", "-h", "--help", "?", "hulp"}
+COLOR_WORDS = {"colors", "color", "kleur", "kleuren", "colours", "colour"}
+OFF_WORDS = {"off", "stop", "uit"}
+NOLEDS_WORDS = {"noleds", "nolights", "noled"}
+BG_WORDS = {"--bg", "bg", "-bg"}
+RESTART_WORDS = {"--restart", "restart"}
+COMMAND_WORDS = {"presets", "devices", "device", "status", "logs", "log", "tv"}
+
+
+class UsageError(Exception):
+    """Wrong input. Message + a hint that tells you how to do it right."""
+
+    def __init__(self, message, hint=""):
+        super().__init__(message)
+        self.hint = hint
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+def run(cmd, timeout=5.0, check=False):
+    """Run a command, return stdout ('' on failure). Errors go to the log."""
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("%s failed: %s", " ".join(cmd), exc)
+        return ""
+    if result.returncode != 0:
+        log.info("%s exited %d: %s", " ".join(cmd), result.returncode, result.stderr.strip()[:300])
+        if check:
+            return ""
+    return result.stdout
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def start_background(component, cmd, extra_env=None):
+    """Start a detached process whose output goes to ~/.cache/angelo/logs/<component>.log."""
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    path = log_file(component)
+    if path.exists() and path.stat().st_size > 1_000_000:
+        path.replace(path.with_suffix(".log.1"))
+    env = dict(os.environ, ANGELO_LOG_TO_STDERR="1", PYTHONUNBUFFERED="1", **(extra_env or {}))
+    with open(path, "a", encoding="utf-8") as out:
+        out.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(map(str, cmd))}\n")
+        out.flush()
+        proc = subprocess.Popen(
+            [str(c) for c in cmd], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+            cwd=str(REPO_DIR), env=env, start_new_session=True,
+        )
+    log.info("started %s (pid %d): %s", component, proc.pid, cmd)
+    return proc
+
+
+def tail(path, lines=12):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+    except OSError:
+        return []
+
+
+def suggest(word, candidates):
+    match = difflib.get_close_matches(word, sorted(candidates), n=1, cutoff=0.6)
+    return match[0] if match else None
+
+
+# ---------------------------------------------------------------------------
+# Devices (config/angelo/devices.conf)
+# ---------------------------------------------------------------------------
+class AudioDevice:
+    def __init__(self, name, section):
+        self.name = name
+        self.type = section.get("type", "").strip().lower()
+        self.mac = section.get("mac", "").strip().upper()
+        self.match = section.get("match", "").strip()
+        self.profile = section.get("profile", "").strip()
+        self.govee_fast = section.get("govee_fast", "no").strip().lower() in ("yes", "true", "1", "on")
+        self.aliases = [a.lower() for a in split_list(section.get("aliases", ""))]
+        self.description = section.get("description", "").strip()
+
+    def validate(self):
+        where = f"[{self.name}] in {DEVICES_FILE}"
+        if self.type == "bluetooth":
+            if not MAC_PATTERN.match(self.mac):
+                raise SettingsError(f"{where}: 'mac = {self.mac}' is not a Bluetooth MAC like AA:BB:CC:DD:EE:FF")
+        elif self.type == "soundcard":
+            if not self.match:
+                raise SettingsError(f"{where}: soundcard needs 'match = <part of the sink name>' (see: angelo device scan)")
+        else:
+            raise SettingsError(f"{where}: 'type = {self.type}' must be 'bluetooth' or 'soundcard'")
+
+    def summary(self):
+        target = self.mac if self.type == "bluetooth" else f"sound card '{self.match}'"
+        desc = f"{self.description}, " if self.description else ""
+        return f"{desc}{target}"
+
+
+def load_devices():
+    parser = _new_parser()
+    if not DEVICES_FILE.exists():
+        raise SettingsError(f"{DEVICES_FILE} is missing. Restore it with: git -C {REPO_DIR} checkout config/angelo/devices.conf")
+    try:
+        parser.read(DEVICES_FILE, encoding="utf-8")
+    except Exception as exc:  # configparser has many error types
+        raise SettingsError(f"{DEVICES_FILE} could not be read: {exc}") from exc
+    devices = {}
+    for name in parser.sections():
+        device = AudioDevice(name.lower(), parser[name])
+        device.validate()
+        devices[device.name] = device
+    return devices
+
+
+def device_lookup(devices):
+    lookup = {}
+    for device in devices.values():
+        lookup[device.name] = device
+        for alias in device.aliases:
+            lookup.setdefault(alias, device)
+    return lookup
+
+
+# ---------------------------------------------------------------------------
+# Help texts
+# ---------------------------------------------------------------------------
+def color_overview():
+    pairs = [f"{en}/{nl}" for en, nl in ENGLISH_COLOR_NAMES.items()]
+    return "  " + "  ".join(pairs)
+
+
+def help_text(devices, settings):
+    dev_lines = "\n".join(
+        f"  {d.name:<13} {d.summary()}" + (f"   (also: {', '.join(d.aliases)})" if d.aliases else "")
+        for d in devices.values()
+    ) or "  (none yet: angelo device add <name> <MAC or sound card>)"
+    preset_lines = "\n".join(f"  {p.name:<13} {p.description}" for p in PRESETS.values())
+    first_dev = next(iter(devices), "koptelefoon")
+    return f"""angelo: audio output + music-reactive lights in one command
+
+USAGE
+  angelo <device> [color] [options]             default preset
+  angelo <preset> <device> [color] [options]    pick another preset
+  angelo off                                    stop everything, room lights off
+
+DEVICES  (add your own: angelo device add <name> <MAC or sound card>)
+{dev_lines}
+
+PRESETS
+{preset_lines}
+
+COLORS  (default: {settings.get('defaults', 'color')})
+{color_overview()}
+
+OPTIONS
+  noleds         keyboard & mouse only: Govee strip and TV Ambilight stay off
+  --bg           soft background glow so you see your keys in the dark
+                 (color & brightness: config/angelo/settings.conf [background])
+  --speed=0.5    how dynamic the FX move: 0.25 calm ... 1 normal ... 3 wild
+                 (default: [fx] speed in settings.conf, now {settings.get('fx', 'speed')})
+  --restart      full LedFx restart (slower; use when something looks stuck)
+
+MORE
+  angelo colors | presets | devices | status | tv | logs [name]
+  angelo device scan                     list sound cards + paired Bluetooth devices
+  angelo device add <name> <MAC|card>    add an audio output
+  angelo device remove <name>
+
+EXAMPLES
+  angelo {first_dev} red
+  angelo {first_dev} noleds yellow --bg
+  angelo dynamic {first_dev} cyan --speed=1.5
+  angelo off"""
+
+
+def presets_text():
+    return "Presets (use as: angelo <preset> <device> [color]):\n" + "\n".join(
+        f"  {p.name:<10} {p.description}" for p in PRESETS.values()
+    ) + "\n\nWithout a preset name the 'default' preset is used.\nAdd your own in presets.py (see the top of that file)."
+
+
+# ---------------------------------------------------------------------------
+# Argument parsing (any order)
+# ---------------------------------------------------------------------------
+class StartRequest:
+    def __init__(self):
+        self.device = None
+        self.preset = None
+        self.color = None
+        self.noleds = False
+        self.bg = False
+        self.speed = None
+        self.restart = False
+
+
+def parse_start_args(words, devices, settings):
+    lookup = device_lookup(devices)
+    req = StartRequest()
+    known = set(lookup) | set(PRESETS) | set(PALETTES) | NOLEDS_WORDS | BG_WORDS | RESTART_WORDS | OFF_WORDS | COMMAND_WORDS
+    example_dev = next(iter(devices), "koptelefoon")
+
+    i = 0
+    while i < len(words):
+        raw = words[i]
+        word = raw.lower()
+        if word in lookup:
+            if req.device and req.device is not lookup[word]:
+                raise UsageError(f"Two audio devices given ('{req.device.name}' and '{word}'). Pick one.",
+                                 f"Example: angelo {example_dev} red")
+            req.device = lookup[word]
+        elif word in PRESETS:
+            if req.preset and req.preset != word:
+                raise UsageError(f"Two presets given ('{req.preset}' and '{word}'). Pick one.",
+                                 "See all presets: angelo presets")
+            req.preset = word
+        elif word in PALETTES:
+            if req.color and PALETTES[req.color] != PALETTES[word]:
+                raise UsageError(f"Two colors given ('{req.color}' and '{word}'). Pick one.", "See all colors: angelo colors")
+            req.color = word
+        elif word in NOLEDS_WORDS:
+            req.noleds = True
+        elif word in BG_WORDS:
+            req.bg = True
+        elif word in RESTART_WORDS:
+            req.restart = True
+        elif word.lstrip("-").startswith("speed"):
+            value = word.split("=", 1)[1] if "=" in word else (words[i + 1] if i + 1 < len(words) else "")
+            if "=" not in word:
+                i += 1
+            try:
+                req.speed = float(value)
+            except ValueError:
+                raise UsageError(f"'--speed' needs a number, got '{value}'.",
+                                 "Example: --speed=0.5 (calm), --speed=1 (normal), --speed=2 (wild)") from None
+            if not 0.25 <= req.speed <= 3.0:
+                raise UsageError(f"--speed={req.speed} is out of range.", "Use a value between 0.25 (calm) and 3 (wild).")
+        elif word in OFF_WORDS:
+            raise UsageError("'off' can't be combined with other words.", "To stop everything just type: angelo off")
+        else:
+            guess = suggest(word, known)
+            hint = f"Did you mean '{guess}'?  " if guess else ""
+            raise UsageError(
+                f"I don't know '{raw}'.",
+                f"{hint}Devices: {', '.join(devices) or '(none)'} | presets: {', '.join(PRESETS)} | "
+                f"colors: angelo colors | all options: angelo help",
+            )
+        i += 1
+
+    if req.device is None:
+        what = []
+        if req.preset:
+            what.append(f"preset '{req.preset}'")
+        if req.color:
+            what.append(f"color '{req.color}'")
+        got = (" You gave " + " and ".join(what) + ".") if what else ""
+        raise UsageError(
+            f"Which audio device should play the sound?{got}",
+            f"Add one of: {', '.join(devices) or '(none configured)'}\n"
+            f"  Example: angelo {(req.preset + ' ') if req.preset else ''}{example_dev} {req.color or 'red'}",
+        )
+
+    req.preset = req.preset or settings.get("defaults", "preset", fallback="default").lower()
+    if req.preset not in PRESETS:
+        raise SettingsError(f"[defaults] preset = {req.preset} in {SETTINGS_FILE} is not a preset ({', '.join(PRESETS)})")
+    req.color = req.color or settings.get("defaults", "color", fallback="purple").lower()
+    if req.color not in PALETTES:
+        raise SettingsError(f"[defaults] color = {req.color} in {SETTINGS_FILE} is not a color. {color_overview()}")
+    if req.speed is None:
+        req.speed = read_float(settings, "fx", "speed", 0.25, 3.0)
+    return req
+
+
+# ---------------------------------------------------------------------------
+# Processes
+# ---------------------------------------------------------------------------
+LIGHT_PROCESS_PATTERNS = [
+    "govee_ledfx.py", "philips_ambilight_ddp.py", "fx_director.py",
+    "route_yt_bus.sh", "parec --device=LedFx_Bus.monitor",
+]
+LEDFX_PROCESS_PATTERN = r"(^|/)ledfx( |$)|com\.ledfx\.LedFx"
+
+
+def stop_light_processes(stop_ledfx):
+    patterns = list(LIGHT_PROCESS_PATTERNS) + ([LEDFX_PROCESS_PATTERN] if stop_ledfx else [])
+    for pattern in patterns:
+        subprocess.run(["pkill", "-9", "-f", "--", pattern], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["fuser", "-k", "4049/udp", "4048/udp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
+        alive = [p for p in patterns if subprocess.run(["pgrep", "-f", "--", p], stdout=subprocess.DEVNULL).returncode == 0]
+        if not alive:
+            return
+        time.sleep(0.05)
+    log.warning("Still running after kill: %s", alive)
+
+
+def process_running(pattern):
+    return subprocess.run(["pgrep", "-f", "--", pattern], stdout=subprocess.DEVNULL).returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# OpenRGB + LedFx
+# ---------------------------------------------------------------------------
+def openrgb_port_open():
+    return f":{OPENRGB_PORT} " in run(["ss", "-tln"])
+
+
+def openrgb_keyboard_id():
+    try:
+        cfg = json.loads(LEDFX_CONFIG.read_text(encoding="utf-8"))
+        for dev in cfg.get("devices", []):
+            if dev.get("type") == "openrgb" and "keyboard" in dev.get("id", ""):
+                return dev["config"].get("openrgb_id", 1)
+    except (OSError, ValueError, KeyError):
+        pass
+    return 1
+
+
+def ensure_openrgb_server():
+    """Returns True when OpenRGB had to be (re)started."""
+    if openrgb_port_open():
+        try:
+            probe = subprocess.run(
+                ["openrgb", "--client", f"127.0.0.1:{OPENRGB_PORT}", "--device", str(openrgb_keyboard_id()),
+                 "--mode", "direct"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8,
+            )
+            healthy = probe.returncode == 0
+        except subprocess.TimeoutExpired:
+            healthy = False
+        if healthy:
+            return False
+        log.warning("OpenRGB answers but the keyboard handle is stale; restarting OpenRGB")
+    else:
+        log.info("OpenRGB SDK server not listening on %d; starting it", OPENRGB_PORT)
+    subprocess.run(["pkill", "-9", "-x", "openrgb"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.3)
+    start_background("openrgb", ["openrgb", "--server", "--server-port", str(OPENRGB_PORT)])
+    for _ in range(40):
+        if openrgb_port_open():
+            break
+        time.sleep(0.15)
+    else:
+        raise RuntimeError(f"OpenRGB did not start (port {OPENRGB_PORT}). See {log_file('openrgb')}")
+    time.sleep(0.5)
+    return True
+
+
+def sync_openrgb_device_ids():
+    """OpenRGB numbers devices by detection order; write the live ids into the LedFx config."""
+    out = run(["openrgb", "--client", f"127.0.0.1:{OPENRGB_PORT}", "--list-devices"], timeout=8)
+    id_map = {}
+    for line in out.splitlines():
+        if ": " in line and line.split(": ", 1)[0].strip().isdigit():
+            idx, name = line.split(": ", 1)
+            low = name.lower()
+            if "keyboard" in low:
+                id_map.setdefault("pro-gaming-keyboard", int(idx))
+            elif "g502" in low:
+                id_map.setdefault("g502-x-plus", int(idx))
+            elif "asrock" in low:
+                id_map.setdefault("asrock-b650m-pro-rs", int(idx))
+    if not id_map:
+        log.warning("OpenRGB listed no devices; LedFx config ids left as they are")
+        return
+    try:
+        cfg = json.loads(LEDFX_CONFIG.read_text(encoding="utf-8"))
+        for dev in cfg.get("devices", []):
+            if dev.get("id") in id_map:
+                dev["config"]["openrgb_id"] = id_map[dev["id"]]
+        LEDFX_CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        log.error("Could not update OpenRGB ids in %s: %s", LEDFX_CONFIG, exc)
+    for idx in id_map.values():
+        run(["openrgb", "--client", f"127.0.0.1:{OPENRGB_PORT}", "--device", str(idx), "--mode", "direct"], timeout=4)
+    log.info("OpenRGB ids: %s", id_map)
+
+
+def ledfx_command():
+    if shutil.which("ledfx"):
+        return ["ledfx", "--open-ui"]
+    if shutil.which("flatpak") and "ledfx" in run(["flatpak", "list"]).lower():
+        return ["flatpak", "run", "com.ledfx.LedFx", "--open-ui"]
+    venv_ledfx = HOME / "govee-env" / "bin" / "ledfx"
+    if venv_ledfx.exists():
+        return [str(venv_ledfx), "--open-ui"]
+    raise RuntimeError("LedFx is not installed (not in PATH, flatpak or ~/govee-env). Run ./install.sh")
+
+
+def start_ledfx_fresh():
+    if LEDFX_GOLDEN_CONFIG.exists():
+        shutil.copyfile(LEDFX_GOLDEN_CONFIG, LEDFX_CONFIG)
+    sync_openrgb_device_ids()
+    start_background("ledfx", ledfx_command())
+
+
+def wait_for_ledfx(seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if ledfx_is_up(0.3):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Audio routing (PipeWire / PulseAudio tools)
+# ---------------------------------------------------------------------------
+def sink_names():
+    return [line.split("\t")[1] for line in run(["pactl", "list", "sinks", "short"]).splitlines() if "\t" in line]
+
+
+def ensure_ledfx_bus():
+    """LedFx_Bus is a virtual sink: all audio plays into it, LedFx listens to its monitor,
+    and its monitor is linked through to the real output. Created automatically."""
+    if BUS_SINK not in sink_names():
+        run(["pactl", "load-module", "module-null-sink", f"sink_name={BUS_SINK}",
+             f"sink_properties=device.description={BUS_SINK}"])
+        if BUS_SINK not in sink_names():
+            raise RuntimeError("Could not create the LedFx_Bus audio sink (is PipeWire/pipewire-pulse running?)")
+        log.info("Created LedFx_Bus sink")
+
+
+def unlink_bus_from_outputs():
+    """Disconnect LedFx_Bus from the previous speaker/headphones.
+    Only ':playback_' ports: LedFx's own capture input (':input_') must stay
+    linked, or the running LedFx goes deaf."""
+    links, in_bus, monitor_port = [], False, None
+    for line in run(["pw-link", "-l"]).splitlines():
+        if line.startswith(f"{BUS_SINK}:monitor_"):
+            in_bus, monitor_port = True, line.strip()
+            continue
+        if in_bus and re.match(r"^\s*\|->", line):
+            dest = line.split()[1]
+            if ":playback_" in dest:
+                links.append((monitor_port, dest))
+            continue
+        if line and not line[0].isspace():
+            in_bus = False
+    for monitor, dest in set(links):
+        subprocess.run(["pw-link", "-d", monitor, dest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait_for_sink(predicate, seconds):
+    deadline = time.monotonic() + seconds
+    while True:
+        found = [s for s in sink_names() if predicate(s)]
+        if found or time.monotonic() >= deadline:
+            return found[0] if found else None
+        time.sleep(0.15)
+
+
+def activate_output(device):
+    """Make the device's sink available and return its name."""
+    if device.type == "soundcard":
+        for line in run(["pactl", "list", "cards", "short"]).splitlines():
+            parts = line.split("\t")
+            if len(parts) > 1 and device.match in parts[1] and device.profile:
+                run(["pactl", "set-card-profile", parts[1], device.profile])
+        sink = wait_for_sink(lambda s: device.match in s and s != BUS_SINK, 2.0)
+        if not sink:
+            available = "\n    ".join(s for s in sink_names() if s != BUS_SINK) or "(none)"
+            raise UsageError(
+                f"Sound card for '{device.name}' not found (match = '{device.match}').",
+                f"Available outputs:\n    {available}\n  Fix 'match' in {DEVICES_FILE} or run: angelo device scan",
+            )
+        return sink
+
+    mac_part = device.mac.replace(":", "_")
+    sink = wait_for_sink(lambda s: s.startswith("bluez_output") and mac_part in s, 0)
+    if sink:
+        say(f"   '{device.name}' is already connected.")
+        return sink
+    say(f"   Connecting Bluetooth '{device.name}' ({device.mac})...")
+    run(["bluetoothctl", "connect", device.mac], timeout=12)
+    sink = wait_for_sink(lambda s: s.startswith("bluez_output") and mac_part in s, 6.0)
+    if not sink:
+        raise UsageError(
+            f"Could not connect to '{device.name}' ({device.mac}).",
+            "Is it switched on and not connected to another phone/PC?\n"
+            f"  First time? Pair it once:  bluetoothctl pair {device.mac}; "
+            f"bluetoothctl trust {device.mac}; bluetoothctl connect {device.mac}",
+        )
+    return sink
+
+
+def route_audio_to(sink):
+    run(["pactl", "set-default-sink", sink])
+    for channel in ("FL", "FR"):
+        subprocess.run(["pw-link", f"{BUS_SINK}:monitor_{channel}", f"{sink}:playback_{channel}"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    bus_id = next((line.split("\t")[0] for line in run(["pactl", "list", "sinks", "short"]).splitlines()
+                   if f"\t{BUS_SINK}\t" in line), None)
+    for line in run(["pactl", "list", "sink-inputs", "short"]).splitlines():
+        parts = line.split("\t")
+        if len(parts) > 1 and parts[1] != bus_id:
+            run(["pactl", "move-sink-input", parts[0], sink])
+
+
+def ledfx_capture_streams():
+    """LedFx's recording streams as (id, source_index, corked)."""
+    streams, current = [], None
+    for line in run(["pactl", "list", "source-outputs"]).splitlines():
+        line = line.strip()
+        if line.startswith("Source Output #"):
+            current = {"id": line.split("#", 1)[1], "source": "", "corked": False, "ledfx": False}
+            streams.append(current)
+        elif current is None:
+            continue
+        elif line.startswith("Source:"):
+            current["source"] = line.split(":", 1)[1].strip()
+        elif line.startswith("Corked:"):
+            current["corked"] = line.split(":", 1)[1].strip() == "yes"
+        elif line.startswith(("application.name", "application.process.binary", "node.name")):
+            if re.search(r"python|ledfx", line, re.I) and "parec" not in line:
+                current["ledfx"] = True
+    return [(s["id"], s["source"], s["corked"]) for s in streams if s["ledfx"]]
+
+
+def move_ledfx_input_to_bus(seconds):
+    """Point LedFx's audio capture at LedFx_Bus.monitor (only LedFx's own capture
+    stream; microphones in other apps are left alone). Returns True when LedFx
+    is listening to the bus afterwards."""
+    deadline = time.monotonic() + seconds
+    streams = ledfx_capture_streams()
+    while not streams and time.monotonic() < deadline:
+        time.sleep(0.2)
+        streams = ledfx_capture_streams()
+    if not streams:
+        log.warning("No LedFx capture stream found to move to %s", BUS_MONITOR)
+        return False
+    bus_index = next((line.split("\t")[0] for line in run(["pactl", "list", "sources", "short"]).splitlines()
+                      if f"\t{BUS_MONITOR}\t" in line), None)
+    for stream_id, source, corked in streams:
+        if source != bus_index:
+            run(["pactl", "move-source-output", stream_id, BUS_MONITOR])
+    healthy = [s for s in ledfx_capture_streams() if s[1] == bus_index and not s[2]]
+    if not healthy:
+        log.warning("LedFx capture stream is not live on %s: %s", BUS_MONITOR, ledfx_capture_streams())
+    return bool(healthy)
+
+
+# ---------------------------------------------------------------------------
+# Room lights (Govee strip + Philips TV)
+# ---------------------------------------------------------------------------
+def govee_python(settings):
+    python = Path(os.path.expanduser(settings.get("govee", "python")))
+    if not python.exists():
+        raise RuntimeError(f"Govee venv python not found at {python}. Run ./install.sh or fix [govee] python in {SETTINGS_FILE}")
+    return python
+
+
+def turn_room_lights_off(settings):
+    if settings.getboolean("govee", "enabled", fallback=True):
+        start_background("govee", [govee_python(settings), REPO_DIR / "govee_ledfx.py", "--off"])
+    if settings.getboolean("tv", "enabled", fallback=True):
+        start_background("philips_tv", [sys.executable, REPO_DIR / "philips_tv.py", "restore"])
+
+
+def start_room_bridges(settings, req):
+    if settings.getboolean("tv", "enabled", fallback=True):
+        start_background("ambilight", [sys.executable, REPO_DIR / "philips_ambilight_ddp.py"])
+    if settings.getboolean("govee", "enabled", fallback=True):
+        cmd = [govee_python(settings), REPO_DIR / "govee_ledfx.py", f"--color={req.color}", f"--speed={req.speed}"]
+        if req.device.govee_fast:
+            cmd.append("--fast")
+        start_background("govee", cmd)
+
+
+def room_virtuals(settings):
+    virtuals = {}
+    if settings.getboolean("govee", "enabled", fallback=True):
+        virtuals["govee"] = settings.get("govee", "virtual")
+    if settings.getboolean("tv", "enabled", fallback=True):
+        virtuals["tv"] = settings.get("tv", "virtual")
+    return virtuals
+
+
+def configure_ledfx_virtuals(settings, req, stock):
+    """Room virtuals on/off, desk virtuals on, Govee back to its stock effect."""
+    live = ledfx_request("GET", "/virtuals").get("virtuals", {})
+    rooms = room_virtuals(settings)
+    leds_on = not req.noleds
+    for kind, vid in rooms.items():
+        if vid not in live:
+            log.warning("LedFx has no virtual '%s' ([%s] virtual in settings.conf)", vid, kind)
+            continue
+        if live[vid].get("active") != leds_on:
+            set_virtual_active(vid, leds_on)
+        govee_stock = stock.get(vid) or {}
+        if leds_on and kind == "govee" and govee_stock.get("type"):
+            current = (live[vid].get("effect") or {}).get("type")
+            if current != govee_stock["type"]:
+                set_virtual_effect(vid, govee_stock["type"], govee_stock.get("config", {}))
+    desk = [vid for vid, eff in stock.items() if vid not in rooms.values() and (eff or {}).get("type")]
+    for vid in desk:
+        if vid in live and not live[vid].get("active"):
+            set_virtual_active(vid, True)
+    tv = rooms.get("tv") if leds_on else None
+    return desk, tv
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+def command_start(req, settings):
+    started = time.monotonic()
+    read_background(settings, req.bg)  # validate settings before touching anything
+    stock = load_stock_effects()
+
+    keep_ledfx = not req.restart and ledfx_is_up(0.4)
+    say("1. Stopping old light processes..." + ("" if keep_ledfx else " (fresh LedFx start)"))
+    stop_light_processes(stop_ledfx=not keep_ledfx)
+
+    say("2. Checking OpenRGB (keyboard / mouse)...")
+    if ensure_openrgb_server() and keep_ledfx:
+        say("   OpenRGB was restarted, so LedFx restarts too.")
+        stop_light_processes(stop_ledfx=True)
+        keep_ledfx = False
+    if not keep_ledfx:
+        start_ledfx_fresh()  # boots in the background while we route audio
+
+    needs_bluetooth = req.device.type == "bluetooth" or (not req.noleds and settings.getboolean("govee", "enabled"))
+    if needs_bluetooth:
+        run(["bluetoothctl", "power", "on"], timeout=4)
+
+    say(f"3. Audio -> {req.device.name} ({req.device.summary()})...")
+    ensure_ledfx_bus()
+    unlink_bus_from_outputs()
+    sink = activate_output(req.device)
+    route_audio_to(sink)
+
+    if req.noleds:
+        say("4. noleds: Govee strip & TV Ambilight off (keyboard & mouse stay on)...")
+        turn_room_lights_off(settings)
+    else:
+        say("4. Starting Govee strip & TV Ambilight...")
+        start_room_bridges(settings, req)
+
+    say(f"5. LedFx {'already running' if keep_ledfx else 'starting'}, applying preset '{req.preset}' in {req.color}...")
+    if not wait_for_ledfx(20):
+        raise RuntimeError(f"LedFx did not start within 20 s. Last lines of {log_file('ledfx')}:\n    "
+                           + "\n    ".join(tail(log_file("ledfx"))))
+    if not move_ledfx_input_to_bus(2.0 if not keep_ledfx else 0) and keep_ledfx:
+        say("   LedFx lost its audio input; restarting LedFx so the lights hear the music again...")
+        log.warning("Kept LedFx had no live capture stream; restarting it")
+        subprocess.run(["pkill", "-9", "-f", "--", LEDFX_PROCESS_PATTERN], stdout=subprocess.DEVNULL)
+        time.sleep(0.3)
+        start_ledfx_fresh()
+        keep_ledfx = False
+        if not wait_for_ledfx(20):
+            raise RuntimeError(f"LedFx did not start within 20 s. See {log_file('ledfx')}")
+        move_ledfx_input_to_bus(2.0)
+    desk, tv = configure_ledfx_virtuals(settings, req, stock)
+
+    start_background("route_audio", ["bash", REPO_DIR / "scripts" / "route_yt_bus.sh", "--watch"])
+    director_cmd = [sys.executable, REPO_DIR / "fx_director.py", f"--preset={req.preset}", f"--color={req.color}",
+                    f"--speed={req.speed}", f"--fps={60 if req.device.govee_fast else 35}",
+                    f"--desk={','.join(desk)}", f"--tv={tv or ''}"]
+    if req.bg:
+        director_cmd.append("--bg")
+    director = start_background("fx_director", director_cmd)
+
+    time.sleep(0.3)
+    problems = []
+    if director.poll() is not None:
+        problems.append("fx_director")
+    if problems:
+        for name in problems:
+            say(f"   ! {name} stopped right away. Last log lines ({log_file(name)}):")
+            for line in tail(log_file(name), 8):
+                say(f"     {line}")
+    extras = " ".join(x for x in ["noleds" if req.noleds else "", "--bg" if req.bg else "",
+                                   f"speed {req.speed:g}" if req.speed != 1.0 else ""] if x)
+    say(f"Ready in {time.monotonic() - started:.1f}s: {req.preset} | {req.device.name} | {req.color} {extras}".rstrip())
+    say("   Problems? angelo status  /  angelo logs")
+    log.info("start done: preset=%s device=%s color=%s noleds=%s bg=%s speed=%s keep_ledfx=%s",
+             req.preset, req.device.name, req.color, req.noleds, req.bg, req.speed, keep_ledfx)
+    return 0
+
+
+def command_off(settings):
+    say("1. Stopping LedFx and light processes...")
+    stop_light_processes(stop_ledfx=True)
+    say("2. Room lights off (Govee strip, TV Ambilight back to normal)...")
+    turn_room_lights_off(settings)
+    say("Everything stopped.")
+    return 0
+
+
+def command_status(settings):
+    def state(ok):
+        return "running" if ok else "not running"
+
+    say(f"LedFx       : {'up on 127.0.0.1:8888' if ledfx_is_up() else 'not reachable'}")
+    say(f"OpenRGB     : {'listening on ' + str(OPENRGB_PORT) if openrgb_port_open() else 'not listening'}")
+    say(f"FX director : {state(process_running('fx_director.py'))}")
+    say(f"Govee bridge: {state(process_running('govee_ledfx.py'))}")
+    say(f"TV bridge   : {state(process_running('philips_ambilight_ddp.py'))}")
+    say(f"Audio router: {state(process_running('route_yt_bus.sh'))}")
+    say(f"Default out : {run(['pactl', 'get-default-sink']).strip()}")
+    try:
+        virtuals = ledfx_request("GET", "/virtuals", timeout=1).get("virtuals", {})
+        for vid, v in virtuals.items():
+            say(f"  {vid:<24} active={str(v.get('active')):<5} effect={(v.get('effect') or {}).get('type')}")
+    except LedFxError:
+        pass
+    errors = []
+    for path in sorted(LOG_DIR.glob("*.log")):
+        bad = [line for line in tail(path, 40) if " ERROR " in line or "Traceback" in line]
+        if bad:
+            errors.append((path, bad[-3:]))
+    if errors:
+        say("\nRecent errors:")
+        for path, lines in errors:
+            say(f"  {path.name}:")
+            for line in lines:
+                say(f"    {line}")
+    say(f"\nLogs: {LOG_DIR}  (angelo logs <name>)")
+    return 0
+
+
+def command_logs(words):
+    names = sorted(p.stem for p in LOG_DIR.glob("*.log"))
+    if not names:
+        say(f"No logs yet in {LOG_DIR}")
+        return 0
+    if words:
+        name = words[0].lower().removesuffix(".log")
+        if name not in names:
+            guess = suggest(name, names)
+            raise UsageError(f"No log called '{name}'.",
+                             (f"Did you mean '{guess}'? " if guess else "") + f"Available: {', '.join(names)}")
+        names = [name]
+    for name in names:
+        say(f"===== {log_file(name)}")
+        for line in tail(log_file(name), 25 if len(names) > 1 else 80):
+            say(line)
+    return 0
+
+
+def command_tv():
+    return subprocess.run([sys.executable, str(REPO_DIR / "philips_tv.py"), "status"]).returncode
+
+
+# --- device management ------------------------------------------------------
+def paired_bluetooth_devices():
+    out = run(["bluetoothctl", "devices", "Paired"], timeout=4) or run(["bluetoothctl", "devices"], timeout=4)
+    found = []
+    for line in out.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) >= 2 and MAC_PATTERN.match(parts[1]):
+            found.append((parts[1].upper(), parts[2] if len(parts) > 2 else ""))
+    return found
+
+
+def command_device_scan(devices):
+    taken = {d.mac for d in devices.values() if d.mac} | {d.match for d in devices.values() if d.match}
+    say("Wired / built-in outputs (copy the suggested command, pick your own <name>):")
+    for sink in sink_names():
+        if sink == BUS_SINK or sink.startswith("bluez_output"):
+            continue
+        short = re.sub(r"^alsa_output\.(pci-0000_)?", "", sink)
+        mark = "  (already added)" if any(t and t in sink for t in taken) else ""
+        say(f"  {sink}{mark}\n      -> angelo device add <name> {short}")
+    say("\nPaired Bluetooth devices:")
+    bt = paired_bluetooth_devices()
+    for mac, name in bt:
+        mark = "  (already added)" if mac in taken else ""
+        say(f"  {mac}  {name}{mark}\n      -> angelo device add <name> {mac}")
+    if not bt:
+        say("  none. Pair first: bluetoothctl scan on, then bluetoothctl pair/trust <MAC>")
+    return 0
+
+
+def command_device_add(words, devices):
+    usage = ("Usage: angelo device add <name> <Bluetooth-MAC | sink-match> [description]\n"
+             "  Examples: angelo device add soundbar AA:BB:CC:DD:EE:FF\n"
+             "            angelo device add monitor hdmi-stereo\n"
+             "  Not sure what to type? angelo device scan")
+    if len(words) < 2:
+        raise UsageError("'device add' needs a name and a MAC address or sound card.", usage)
+    name, target, description = words[0].lower(), words[1], " ".join(words[2:])
+    reserved = set(PRESETS) | set(PALETTES) | NOLEDS_WORDS | BG_WORDS | RESTART_WORDS | OFF_WORDS | COMMAND_WORDS | HELP_WORDS | COLOR_WORDS
+    if not re.match(r"^[a-z0-9][a-z0-9_-]*$", name):
+        raise UsageError(f"'{name}' can't be a device name.", "Use letters, digits, - or _ (e.g. soundbar, desk-speakers).")
+    if name in reserved:
+        raise UsageError(f"'{name}' is already a command, color or preset.", "Pick another name, e.g. 'my-" + name + "'.")
+    if name in device_lookup(devices):
+        raise UsageError(f"Device '{name}' already exists.", f"Remove it first: angelo device remove {name}")
+
+    if MAC_PATTERN.match(target):
+        mac = target.upper().replace("-", ":")
+        known = dict(paired_bluetooth_devices())
+        block = f"\n[{name}]\ntype = bluetooth\nmac = {mac}\ngovee_fast = no\ndescription = {description or known.get(mac, 'Bluetooth device')}\n"
+        note = "" if mac in known else (f"\n  Note: {mac} is not paired yet. Pair once: bluetoothctl pair {mac}; "
+                                        f"bluetoothctl trust {mac}")
+    else:
+        matches = [s for s in sink_names() if target in s and s != BUS_SINK]
+        if not matches:
+            raise UsageError(f"No audio output matches '{target}'.",
+                             "Run 'angelo device scan' and copy the part after 'angelo device add <name>'.")
+        block = (f"\n[{name}]\ntype = soundcard\nmatch = {target}\ngovee_fast = yes\n"
+                 f"description = {description or matches[0]}\n")
+        note = ""
+    with open(DEVICES_FILE, "a", encoding="utf-8") as fh:
+        fh.write(block)
+    say(f"Added '{name}' to {DEVICES_FILE}.{note}\n  Try it: angelo {name} red")
+    return 0
+
+
+def command_device_remove(words, devices):
+    if not words:
+        raise UsageError("Which device should I remove?", f"Usage: angelo device remove <name>   (devices: {', '.join(devices)})")
+    name = words[0].lower()
+    if name not in devices:
+        guess = suggest(name, devices)
+        raise UsageError(f"No device called '{name}'.", (f"Did you mean '{guess}'? " if guess else "") + f"Devices: {', '.join(devices)}")
+    lines = DEVICES_FILE.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept, skipping = [], False
+    for line in lines:
+        header = re.match(r"^\s*\[([^\]]+)\]", line)
+        if header:
+            skipping = header.group(1).strip().lower() == name
+        if not skipping:
+            kept.append(line)
+    DEVICES_FILE.write_text("".join(kept).rstrip("\n") + "\n", encoding="utf-8")
+    say(f"Removed '{name}' from {DEVICES_FILE}.")
+    return 0
+
+
+def command_device(words, devices):
+    sub = words[0].lower() if words else "list"
+    rest = words[1:]
+    if sub in ("list", "ls"):
+        say("Audio devices (angelo <name> [color]):")
+        for d in devices.values():
+            say(f"  {d.name:<13} {d.summary()}" + (f"   (also: {', '.join(d.aliases)})" if d.aliases else ""))
+        say(f"\nFile: {DEVICES_FILE}\nAdd: angelo device add <name> <MAC|sound card>   (angelo device scan helps)")
+        return 0
+    if sub == "scan":
+        return command_device_scan(devices)
+    if sub == "add":
+        return command_device_add(rest, devices)
+    if sub in ("remove", "rm", "delete"):
+        return command_device_remove(rest, devices)
+    guess = suggest(sub, ["list", "scan", "add", "remove"])
+    raise UsageError(f"Unknown 'device {sub}'.", (f"Did you mean 'device {guess}'? " if guess else "")
+                     + "Options: device list | device scan | device add <name> <MAC|card> | device remove <name>")
+
+
+# ---------------------------------------------------------------------------
+def main(argv):
+    settings = load_settings()
+    devices = load_devices()
+    words = [w for w in argv if w.strip()]
+    first = words[0].lower() if words else ""
+
+    if not words or first in HELP_WORDS:
+        say(help_text(devices, settings))
+        return 0
+    if first in COLOR_WORDS:
+        say("Colors (English/Dutch both work):\n" + color_overview())
+        return 0
+    if first == "presets":
+        say(presets_text())
+        return 0
+    if first == "devices":
+        return command_device(["list"], devices)
+    if first == "device":
+        return command_device(words[1:], devices)
+    if first == "status":
+        return command_status(settings)
+    if first in ("logs", "log"):
+        return command_logs(words[1:])
+    if first == "tv":
+        return command_tv()
+    if first in OFF_WORDS:
+        if len(words) > 1:
+            raise UsageError("'off' takes no other words.", "Just type: angelo off")
+        return command_off(settings)
+
+    return command_start(parse_start_args(words, devices, settings), settings)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except UsageError as exc:
+        print(f"angelo: {exc}", file=sys.stderr)
+        if exc.hint:
+            print(f"  {exc.hint}", file=sys.stderr)
+        sys.exit(1)
+    except SettingsError as exc:
+        print(f"angelo: config problem: {exc}", file=sys.stderr)
+        log.error("config problem: %s", exc)
+        sys.exit(2)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:  # e.g. 'angelo status | head'
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(0)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("angelo failed")
+        print(f"angelo: {exc}\n  Details: {log_file('angelo')}", file=sys.stderr)
+        sys.exit(1)

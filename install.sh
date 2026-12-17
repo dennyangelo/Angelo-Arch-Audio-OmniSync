@@ -9,23 +9,6 @@ NC="\033[0m"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-echo "=== 8. Bluetooth Low Energy interval versnellen (7.5ms - 15ms) ==="
-sudo tee /etc/systemd/system/govee-ble-fast.service >/dev/null << 'BLEEOF'
-[Unit]
-Description=Fast BLE Connection Interval for Govee H6125
-After=bluetooth.service
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c "echo 6 > /sys/kernel/debug/bluetooth/hci0/conn_min_interval && echo 12 > /sys/kernel/debug/bluetooth/hci0/conn_max_interval"
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-BLEEOF
-sudo systemctl daemon-reload
-sudo systemctl enable --now govee-ble-fast.service
-
 run_check() {
     echo ""
     echo "=========================================="
@@ -53,10 +36,13 @@ run_check() {
     check_item "PipeWire / pactl actief" pactl info
     check_item "Virtuele audio bus (LedFx_Bus) aanwezig" bash -c "pactl list sinks short | grep -q LedFx_Bus"
     check_item "Python venv + Bleak werkt" "$HOME/govee-env/bin/python" -c "import bleak"
-    check_item "govee_ledfx.py syntax geldig" "$HOME/govee-env/bin/python" -m py_compile "$HOME/govee_ledfx.py"
-    check_item "route_yt_bus.sh uitvoerbaar" test -x "$HOME/route_yt_bus.sh"
-    check_item "LedFx config & stock presets aanwezig" bash -c "test -f \"$HOME/.ledfx/config.json\" && test -f \"$HOME/ledfx_stock.json\""
+    check_item "govee_ledfx.py syntax geldig" "$HOME/govee-env/bin/python" -m py_compile "$SCRIPT_DIR/govee_ledfx.py"
+    check_item "angelo Python scripts geldig" python3 -m py_compile "$SCRIPT_DIR/angelo.py" "$SCRIPT_DIR/fx_director.py" "$SCRIPT_DIR/presets.py" "$SCRIPT_DIR/philips_ambilight_ddp.py" "$SCRIPT_DIR/philips_tv.py"
+    check_item "route_yt_bus.sh uitvoerbaar" test -x "$SCRIPT_DIR/scripts/route_yt_bus.sh"
+    check_item "angelo settings & devices aanwezig" bash -c "test -f \"$SCRIPT_DIR/config/angelo/settings.conf\" && test -f \"$SCRIPT_DIR/config/angelo/devices.conf\""
+    check_item "LedFx config & stock presets aanwezig" bash -c "test -f \"$HOME/.ledfx/config.json\" && test -f \"$SCRIPT_DIR/config/ledfx_stock.json\""
     check_item "Fish functie 'angelo' geladen" fish -c "functions -q angelo"
+    check_item "'angelo help' werkt" fish -c "angelo help"
 
     if ss -tln 2>/dev/null | grep -q ":6742"; then
         echo -e "  [${GREEN}OK${NC}]   OpenRGB SDK Server luistert op poort 6742"
@@ -68,7 +54,7 @@ run_check() {
     echo "------------------------------------------"
     echo "Resultaat: $OK geslaagd, $FAIL mislukt."
     if [ "$FAIL" -eq 0 ]; then
-        echo -e "${GREEN}Alles staat 100% klaar! Test direct met: angelo koptelefoon yellow${NC}"
+        echo -e "${GREEN}Alles staat 100% klaar! Test direct met: angelo koptelefoon yellow   (hulp: angelo help)${NC}"
     else
         echo -e "${YELLOW}Controleer de [FAIL] regels hierboven.${NC}"
     fi
@@ -113,11 +99,9 @@ python -m venv "$HOME/govee-env"
 "$HOME/govee-env/bin/pip" install --upgrade pip bleak
 
 echo "=== 6. Scripts, presets & Fish functie plaatsen ==="
-cp "$SCRIPT_DIR/govee_ledfx.py" "$HOME/govee_ledfx.py"
-cp "$SCRIPT_DIR/scripts/sync_openrgb_ids.py" "$HOME/sync_openrgb_ids.py"
-chmod +x "$HOME/sync_openrgb_ids.py"
-cp "$SCRIPT_DIR/scripts/sync_ledfx_presets.py" "$HOME/sync_ledfx_presets.py"
-chmod +x "$HOME/sync_ledfx_presets.py"
+# Alle scripts draaien direct vanuit deze repo (git pull = update). Instellingen:
+# config/angelo/settings.conf en config/angelo/devices.conf
+chmod +x "$SCRIPT_DIR/angelo.py" "$SCRIPT_DIR/scripts/route_yt_bus.sh"
 # Installeer custom Dennyangelo LedFx effect plugin (pipx/venv/systeem)
 for eff_dir in "$HOME/.local/share/pipx/venvs/ledfx/lib/python"*/site-packages/ledfx/effects /usr/lib/python*/site-packages/ledfx/effects; do
     if [ -d "$eff_dir" ]; then
@@ -125,16 +109,6 @@ for eff_dir in "$HOME/.local/share/pipx/venvs/ledfx/lib/python"*/site-packages/l
     fi
 done
 
-python3 "$HOME/sync_ledfx_presets.py" --apply --color=yellow
-
-if [ -f "$SCRIPT_DIR/scripts/route_yt_bus.sh" ]; then
-    cp "$SCRIPT_DIR/scripts/route_yt_bus.sh" "$HOME/route_yt_bus.sh"
-    chmod +x "$HOME/route_yt_bus.sh"
-fi
-
-if [ -f "$SCRIPT_DIR/config/ledfx_stock.json" ]; then
-    cp "$SCRIPT_DIR/config/ledfx_stock.json" "$HOME/ledfx_stock.json"
-fi
 
 if [ -f "$SCRIPT_DIR/config/ledfx_config.json" ]; then
     mkdir -p "$HOME/.ledfx"
@@ -144,7 +118,8 @@ if [ -f "$SCRIPT_DIR/config/ledfx_config.json" ]; then
 fi
 
 mkdir -p "$HOME/.config/fish/functions"
-cp "$SCRIPT_DIR/fish/angelo.fish" "$HOME/.config/fish/functions/angelo.fish"
+# Symlink: angelo.fish vindt zo zelf de repo terug, waar die ook staat.
+ln -sf "$SCRIPT_DIR/fish/angelo.fish" "$HOME/.config/fish/functions/angelo.fish"
 
 if [ -d "$SCRIPT_DIR/config/openrgb" ] && [ "$(ls -A "$SCRIPT_DIR/config/openrgb" 2>/dev/null)" ]; then
     mkdir -p "$HOME/.config/OpenRGB"
@@ -159,6 +134,23 @@ if ! ss -tln 2>/dev/null | grep -q ":6742"; then
     nohup openrgb --server --server-port 6742 --startminimized >/dev/null 2>&1 &
     sleep 1.5
 fi
+
+echo "=== 8. Bluetooth Low Energy interval versnellen (7.5ms - 15ms) ==="
+sudo tee /etc/systemd/system/govee-ble-fast.service >/dev/null << 'BLEEOF'
+[Unit]
+Description=Fast BLE Connection Interval for Govee H6125
+After=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "echo 6 > /sys/kernel/debug/bluetooth/hci0/conn_min_interval && echo 12 > /sys/kernel/debug/bluetooth/hci0/conn_max_interval"
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+BLEEOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now govee-ble-fast.service
 
 run_check
 

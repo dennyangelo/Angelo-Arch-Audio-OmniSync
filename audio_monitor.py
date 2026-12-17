@@ -1,0 +1,141 @@
+"""Audio analysis shared by the light bridges.
+
+AudioLevelMonitor reads LedFx_Bus.monitor through parec and keeps rough
+sub / kick / high band levels up to date (same filters the Govee bridge has
+always used).
+
+BeatTracker turns those levels into a tempo multiplier and a 'climax level'
+(0..1, how intense the drop is). The math is a 1:1 port of the audio branch of
+the Govee bridge loop, so the desk devices react the same as before.
+"""
+
+import math
+import struct
+import subprocess
+import threading
+from collections import deque
+
+
+class AudioLevelMonitor:
+    def __init__(self, logger=None, source="LedFx_Bus.monitor"):
+        self.logger = logger
+        self.source = source
+        self.levels = {"rms": 0.0, "sub_808": 0.0, "kick_punch": 0.0, "mid_high": 0.0, "active": False}
+        self._thread = None
+
+    def start(self):
+        self._thread = threading.Thread(target=self._read_audio_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def _read_audio_forever(self):
+        try:
+            cmd = [
+                "parec", f"--device={self.source}",
+                "--format=s16le", "--rate=16000", "--channels=1",
+                "--latency-msec=12", "--property=node.dont-reconnect=true",
+            ]
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            chunk_bytes = 512
+            lp_sub = 0.0
+            lp_kick = 0.0
+            alpha_sub = 0.028
+            alpha_kick = 0.068
+
+            while True:
+                raw = proc.stdout.read(chunk_bytes)
+                if not raw or len(raw) < chunk_bytes:
+                    err = proc.stderr.read().decode("utf-8", "replace").strip() if proc.poll() is not None else ""
+                    if self.logger:
+                        self.logger.error("parec audio stream from %s stopped. %s", self.source, err)
+                    break
+                samples = struct.unpack("<256h", raw)
+                sum_sq = 0.0
+                sub_sq = 0.0
+                punch_sq = 0.0
+                high_sq = 0.0
+                for s in samples:
+                    x = s / 32768.0
+                    sum_sq += x * x
+                    lp_sub += alpha_sub * (x - lp_sub)
+                    lp_kick += alpha_kick * (x - lp_kick)
+                    sub_sq += lp_sub * lp_sub
+                    band_punch = lp_kick - lp_sub
+                    punch_sq += band_punch * band_punch
+                    band_high = x - lp_kick
+                    high_sq += band_high * band_high
+
+                rms = math.sqrt(sum_sq / 256.0)
+                if rms > 0.0015:
+                    self.levels["rms"] = rms
+                    self.levels["sub_808"] = math.sqrt(sub_sq / 256.0) * 3.1
+                    self.levels["kick_punch"] = math.sqrt(punch_sq / 256.0) * 3.4
+                    self.levels["mid_high"] = math.sqrt(high_sq / 256.0)
+                    self.levels["active"] = True
+        except Exception as exc:  # noqa: BLE001 - log every failure, never crash the bridge
+            if self.logger:
+                self.logger.exception("Audio monitor crashed: %s", exc)
+        self.levels["active"] = False
+
+
+class BeatTracker:
+    """Kick onsets -> tempo_mult (0.75..1.6, 1.0 ~ 128 BPM) and climax_level (0..1)."""
+
+    def __init__(self, levels):
+        self.levels = levels
+        self.kick_timestamps = deque(maxlen=16)
+        self.ema_punch = 0.05
+        self.ema_rms = 0.06
+        self.prev_punch = 0.0
+        self.smoothed_tempo = 1.0
+        self.tempo_mult = 1.0
+        self.climax_level = 0.0
+        self.kick_onset = False
+
+    def beats_per_minute(self):
+        return round(128.0 * self.tempo_mult)
+
+    def update(self, now):
+        lv = self.levels
+        active = lv["active"]
+        real_rms = lv["rms"]
+        real_punch = lv["kick_punch"]
+        real_mid_high = lv["mid_high"]
+
+        if active:
+            self.ema_rms += (real_rms - self.ema_rms) * (0.04 if real_rms > self.ema_rms else 0.012)
+            self.ema_punch += (real_punch - self.ema_punch) * (0.06 if real_punch > self.ema_punch else 0.018)
+
+        punch_rising = (real_punch - self.prev_punch) > max(0.012, self.ema_punch * 0.14)
+        punch_above_avg = real_punch >= max(0.035, self.ema_punch * 1.24)
+        not_pure_vocal = (real_punch / max(0.015, real_punch + real_mid_high * 0.75)) >= 0.36
+        is_punch_hit = active and punch_rising and punch_above_avg and not_pure_vocal
+        self.prev_punch = real_punch
+
+        self.kick_onset = False
+        if is_punch_hit and (not self.kick_timestamps or (now - self.kick_timestamps[-1]) >= 0.16):
+            self.kick_timestamps.append(now)
+            self.kick_onset = True
+
+        valid_kicks = [t for t in self.kick_timestamps if (now - t) <= 2.2]
+        if len(valid_kicks) >= 2:
+            intervals = sorted(valid_kicks[k] - valid_kicks[k - 1] for k in range(1, len(valid_kicks)))
+            mid_int = intervals[len(intervals) // 2]
+            raw_tempo = max(0.75, min(1.60, 0.468 / max(0.24, mid_int)))
+        else:
+            raw_tempo = 0.78
+        self.smoothed_tempo += (raw_tempo - self.smoothed_tempo) * 0.06
+        self.tempo_mult += (self.smoothed_tempo - self.tempo_mult) * 0.10
+
+        recent_kicks = sum(1 for t in valid_kicks if (now - t) <= 1.6)
+        if active:
+            energy_surge = max(0.0, (real_rms / max(0.02, self.ema_rms) - 1.08) / 0.35)
+            tempo_gate = max(0.0, (self.tempo_mult - 0.98) / 0.38)
+            kick_density_gate = max(0.0, (recent_kicks - 2.5) / 2.2)
+            raw_climax = min(1.0, energy_surge * tempo_gate * kick_density_gate)
+        else:
+            raw_climax = 0.0
+
+        rate = 0.25 if raw_climax > self.climax_level else 0.09
+        self.climax_level += (raw_climax - self.climax_level) * rate
+        return self.tempo_mult, self.climax_level, self.kick_onset

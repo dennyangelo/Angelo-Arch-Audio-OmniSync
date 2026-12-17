@@ -2,18 +2,23 @@
 
 Full Linux audio-reactive lighting & audio-routing setup. Syncs desk peripherals, room LED strip, motherboard, and TV directly to whatever audio is playing through PipeWire + LedFx, controlled with one Fish command (`angelo`).
 
-Built on Arch Linux (CachyOS), `fish`).
+Built on Arch Linux (CachyOS), `fish`.
 
 ## What `angelo` actually does
 
 Run `angelo box <color>` and everything fires up in one go:
 
-1. Connects directly to your Bluetooth speaker (`box`) or headphones (`koptelefoon`).
+1. Connects directly to your Bluetooth speaker (`box`) or headphones (`koptelefoon`), or any other output you add yourself.
 2. Turns on your **Govee H6125** LED strip over **BLE** and switches it to the chosen audio-reactive color preset.
-3. Wakes your **Philips Ambilight TV** over the network using **WoL (Wake-on-LAN)** *(make sure your TV is hooked up with an ethernet cable)* and drops Ambilight straight into music-reactive mode with the full matching color palette.
+3. Drops your **Philips Ambilight TV** straight into music-reactive mode with the full matching color palette:
+   * **TV already on:** the screen stays on, only the Ambilight follows the music.
+   * **TV off:** only the Ambilight lights up (Lounge Light), the screen stays off. *(Wakes it over the network with Wake-on-LAN if needed. Make sure your TV is hooked up with an ethernet cable.)*
+   * `angelo off` puts the TV back exactly how it was.
 4. Syncs your **Logitech keyboard, mouse, and motherboard** via OpenRGB + LedFx.
 
-A lot of time went into tuning the animations so they stay clean, tight, and actually reactive to the music—not just random flickering. One command turns your entire room into one synced setup in whatever color you want.
+A lot of time went into tuning the animations so they stay clean, tight, and actually reactive to the music, not just random flickering. One command turns your entire room into one synced setup in whatever color you want.
+
+If LedFx is already running, `angelo` reuses it, so switching color, preset or output takes about half a second.
 
 ### Quick options & examples
 
@@ -22,15 +27,25 @@ A lot of time went into tuning the animations so they stay clean, tight, and act
   ```fish
   angelo box yellow
   ```
+* **Another preset** (`angelo <preset> <device> <color>`). `dynamic` = super fast, tempo-locked blinking:
+
+  ```fish
+  angelo dynamic koptelefoon cyan
+  ```
 * **Desk only (`noleds`):** Keeps the Govee strip and Ambilight TV off, only lights up your keyboard & mouse (handy when you just want audio + desk).
 
   ```fish
   angelo box noleds
   ```
-* **Dark-room visibility (`--bg`):** Can't see your keys when the LEDs dip during silence? Add `--bg` to keep a subtle background color on so your keyboard never hits 0% opacity in the dark.
+* **Dark-room visibility (`--bg`):** Can't see your keys when the LEDs dip during silence? Add `--bg` to keep a subtle background color on so your keyboard never hits 0% opacity in the dark. Works with every preset; the color & brightness are set in [`config/angelo/settings.conf`](config/angelo/settings.conf).
 
   ```fish
   angelo box noleds yellow --bg
+  ```
+* **Calmer or wilder FX (`--speed`):** `0.25` calm … `1` normal … `3` wild. The default lives in `settings.conf`.
+
+  ```fish
+  angelo koptelefoon red --speed=0.5
   ```
 * **Turn everything off:**
 
@@ -38,13 +53,91 @@ A lot of time went into tuning the animations so they stay clean, tight, and act
   angelo off
   ```
 
+## `angelo` CLI usage
+
+```fish
+angelo                                         # help (also: angelo help)
+angelo <device> [color] [options]              # default preset
+angelo <preset> <device> [color] [options]     # another preset, e.g. dynamic
+angelo off                                     # stop everything, room lights off
+
+angelo colors | presets | devices              # what you can choose from
+angelo status                                  # what is running + recent errors
+angelo tv                                      # what the TV reports (power, Ambilight)
+angelo logs [name]                             # show logs (angelo, fx_director, govee, ambilight, ...)
+angelo device scan                             # list sound cards + paired Bluetooth devices
+angelo device add <name> <MAC | sound card>    # add an audio output
+angelo device remove <name>
+```
+
+* Words can be in any order: `angelo red koptelefoon --bg` works too.
+* **Devices:** `koptelefoon` (alias `headphones`), `box` (alias `speaker`), plus anything you add.
+* **Presets:** `default` (the classic look), `dynamic`.
+* **Options:**
+  * `noleds` / `nolights`: desk peripherals only (Govee & TV off)
+  * `--bg` / `bg`: background glow from `settings.conf` (default `#808080` at `0.40`)
+  * `--speed=<0.25-3>`: how dynamic the FX move
+  * `--restart`: force a full LedFx restart (slower; use when something looks stuck)
+* **Colors:** `rood`/`red`, `oranje`/`orange`, `geel`/`yellow`, `groen`/`green`, `cyaan`/`cyan`, `blauw`/`blue`, `paars`/`purple`, `roze`/`pink`
+* Typos get a clear message with a suggestion, e.g. `angelo koptelefon red` → *I don't know 'koptelefon'. Did you mean 'koptelefoon'?*
+
+## Presets
+
+| Preset | Look |
+| --- | --- |
+| `default` | Smooth `wavelength` in your color with white peaks; gets brighter, faster and more contrasty on drops. Exactly the original `angelo` look. |
+| `dynamic` | The *Trippy Visualizer* blinking (`blade_power_plus`), but in your color and **locked to the tempo**: the flash length follows the detected BPM so fast songs blink sharp and separate. On build-ups it switches to beat-triggered flashes, on drops to a beat-synced `strobe` (1/4 or 1/8 notes depending on tempo). Every ~16 kicks and on every new section the movement changes (flip/mirror/gradient). |
+
+Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (white kick punches) in the same color.
+
+**Adding a preset:** open [`presets.py`](presets.py), copy `DynamicPreset`, give it a new `name` + `description`, and add it to `PRESETS` at the bottom. It's then usable as `angelo <name> <device> <color>`, with `--bg`, `--speed` and `noleds` working automatically.
+
+## Adding your own audio device
+
+```fish
+angelo device scan
+#   alsa_output.pci-0000_03_00.1.hdmi-stereo-extra3
+#       -> angelo device add <name> 03_00.1.hdmi-stereo-extra3
+#   40:C1:F6:92:40:F6  JBL Boombox 3
+#       -> angelo device add <name> 40:C1:F6:92:40:F6
+
+angelo device add soundbar AA:BB:CC:DD:EE:FF      # Bluetooth (pair it once first)
+angelo device add monitor hdmi-stereo             # wired / HDMI output
+angelo soundbar red                               # use it
+```
+
+Or edit [`config/angelo/devices.conf`](config/angelo/devices.conf) by hand:
+
+```ini
+[soundbar]
+type = bluetooth
+mac = AA:BB:CC:DD:EE:FF
+govee_fast = no
+aliases = sb
+description = Living room soundbar
+```
+
+`type = soundcard` uses `match = <part of the sink name>` and an optional `profile = output:analog-stereo`. `govee_fast = yes` runs the Govee strip at 60 FPS (lowest latency, nice for wired outputs).
+
+## Settings
+
+Everything you'd want to tweak is in [`config/angelo/settings.conf`](config/angelo/settings.conf). Edit, save, run `angelo` again; no reinstall needed.
+
+| Section | What |
+| --- | --- |
+| `[defaults]` | Color / preset used when you don't type one |
+| `[background]` | `--bg` glow color + brightness, the glow without `--bg`, and which devices get it |
+| `[fx]` | `speed`: how dynamic the FX are (0.25 – 3) |
+| `[tv]` | TV IPs, MACs (Wake-on-LAN), `screen_off_if_tv_was_off`, on/off |
+| `[govee]` | Govee MAC, venv python, on/off |
+
 ## Hardware
 
 * **Keyboard:** Logitech G Pro Gaming Keyboard (`pro-gaming-keyboard`, OpenRGB ID `1`, 93 pixels)
 * **Mouse:** Logitech G502 X PLUS Wireless (`g502-x-plus`, OpenRGB ID `0`, 8 pixels)
 * **Motherboard:** ASRock B650M Pro RS WiFi (`asrock-b650m-pro-rs`, OpenRGB ID `2`, 1 pixel)
 * **LED Strip:** Govee H6125 (Bluetooth LE via `bleak`)
-* **TV:** Philips Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` + DDP bridge on `4049/udp`, IPs `192.168.2.30` / `192.168.2.20`)
+* **TV:** Philips 55PUS6262 Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` + DDP bridge on `4049/udp`, IPs `192.168.2.30` / `192.168.2.20`)
 * **Audio outputs:**
   * `koptelefoon`: DT 770 Pro (Ryzen HD Audio, `10_00.6` analog stereo)
   * `box`: Bluetooth speaker (`40:C1:F6:92:40:F6`)
@@ -55,74 +148,74 @@ A lot of time went into tuning the animations so they stay clean, tight, and act
 Audio (browser / system)
         │
         ▼
-PipeWire null sink: LedFx_Bus  ──►  active output (DT 770 Pro or BT speaker)
+PipeWire null sink: LedFx_Bus  ──►  active output (any device from devices.conf)
+        │  (monitor)
+        ├─► LedFx (127.0.0.1:8888)
+        │     ├─► OpenRGB SDK server (127.0.0.1:6742)
+        │     │     ├─► Logitech G502 X PLUS (id 0)
+        │     │     ├─► Logitech G Pro Gaming Keyboard (id 1)
+        │     │     └─► ASRock B650M Pro RS WiFi (id 2)
+        │     ├─► DDP 4048 ─► govee_ledfx.py ─► Govee H6125 (BLE)
+        │     └─► DDP 4049 ─► philips_ambilight_ddp.py ─► Philips TV (JointSpace)
         │
-        ▼
-LedFx (127.0.0.1:8888)
-  ├─► OpenRGB SDK server (127.0.0.1:6742)
-  │     ├─► Logitech G502 X PLUS (id 0)
-  │     ├─► Logitech G Pro Gaming Keyboard (id 1)
-  │     └─► ASRock B650M Pro RS WiFi (id 2)
-  ├─► Govee H6125 BLE bridge (govee_ledfx.py via ~/govee-env)
-  └─► Philips Ambilight DDP bridge (philips_ambilight_ddp.py)
+        └─► fx_director.py (kick / tempo / drop detection)
+              └─► preset (presets.py) ─► LedFx effects on keyboard, mouse & TV
 ```
 
+* **LedFx_Bus is created automatically:** permanently by `install.sh` (`~/.config/pipewire/pipewire.conf.d/99-ledfx-bus.conf`) and on the fly by `angelo` if it's missing. `angelo` links the bus to the output you picked; `scripts/route_yt_bus.sh --watch` keeps new streams (browser, YouTube Music, …) routed into it.
+* **Fast switching:** a healthy LedFx is reused (~0.5 s). LedFx is restarted from the golden config when it isn't running, when OpenRGB had to be restarted, when it lost its audio input, or with `--restart`.
 * **Single OpenRGB instance:** `openrgb.service` (`systemd --user`) runs the SDK server on port `6742`. The duplicate `~/.config/autostart/OpenRGB.desktop` entry is removed so OpenRGB doesn't scan devices twice (`0..5`).
-* **Auto-recovery:** If a USB device is replugged or port `6742` stops responding, `angelo` restarts OpenRGB cleanly, waits until `6742` is listening, and re-runs `sync_openrgb_ids.py` to match the live OpenRGB IDs in `~/.ledfx/config.json`.
-* **Golden config:** `~/.ledfx/config.json.golden` is restored before LedFx starts so broken sessions don't stick around.
-* **Background glow (`--bg`):** Sets `background_color` to `#808080` (`background_brightness: 0.4`) on active virtuals so LEDs don't go dead black during silence.
-* **Audio routing:** `route_yt_bus.sh` runs in a background loop while LedFx is active to keep browser/system streams routed through `LedFx_Bus`.
-
-## `angelo` CLI usage
-
-```fish
-angelo                                   # show overview of commands
-angelo color ?                           # list available colors
-angelo koptelefoon [noleds] [color] [--bg]
-angelo box [noleds] [color] [--bg]
-angelo off                               # kill bridges & turn off room lights
-```
-
-* **Modes:** `koptelefoon`, `box`, `off`
-* **Flags:**
-  * `noleds` / `nolights`: desk peripherals only (Govee & TV off)
-  * `--bg` / `bg`: subtle gray background glow (`#808080` at `0.4`)
-* **Colors:** `rood`/`red`, `oranje`/`orange`, `geel`/`yellow`, `groen`/`green`, `cyaan`/`cyan`, `blauw`/`blue`, `paars`/`purple`, `roze`/`pink`
-* Invalid flags or typos exit immediately and print the valid options.
+* **Auto-recovery:** If a USB device is replugged or port `6742` stops responding, `angelo` restarts OpenRGB cleanly, waits until `6742` is listening, and writes the live OpenRGB IDs into `~/.ledfx/config.json`.
+* **Golden config:** `~/.ledfx/config.json.golden` is restored whenever LedFx (re)starts so broken sessions don't stick around.
+* **Logs:** every part logs to `~/.cache/angelo/logs/<name>.log` (`angelo logs`, `angelo status` shows recent errors).
 
 ## Repo structure
 
 | Path | What it does |
 | --- | --- |
-| `install.sh` | Installs system deps (`pacman`), `~/govee-env` + `bleak`, PipeWire `LedFx_Bus` config, copies scripts & golden config, sets up `systemd --user` units, removes duplicate `OpenRGB.desktop` |
-| `fish/angelo.fish` | Main CLI wrapper (installed to `~/.config/fish/functions/angelo.fish`) |
-| `sync_openrgb_ids.py` | Syncs live OpenRGB device IDs into LedFx config, forces `Direct` mode, applies colors & `--bg` to active virtuals |
+| `angelo.py` | The `angelo` command: argument parsing, help & error messages, audio routing, starting everything |
+| `fish/angelo.fish` | Thin Fish wrapper (symlinked to `~/.config/fish/functions/angelo.fish`); finds the repo and runs `angelo.py` |
+| `config/angelo/settings.conf` | Your settings: `--bg` glow, FX speed, TV, Govee |
+| `config/angelo/devices.conf` | Your audio outputs (`koptelefoon`, `box`, …) |
+| `presets.py` | Light presets (`default`, `dynamic`) |
+| `fx_director.py` | Background process that runs the chosen preset on the LedFx desk/TV virtuals |
+| `audio_monitor.py` | Audio levels from `LedFx_Bus` + kick/tempo/drop detection |
 | `govee_ledfx.py` | Govee H6125 BLE bridge (runs inside `~/govee-env`) |
-| `philips_ambilight_ddp.py` | Philips Ambilight TV DDP receiver/bridge (`4049/udp`) |
+| `philips_ambilight_ddp.py` | Philips Ambilight DDP bridge (`4049/udp`) |
+| `philips_tv.py` | TV power / Lounge Light / Wake-on-LAN logic (`python3 philips_tv.py status`) |
+| `angelo_common.py` | Shared paths, colors, settings loader, logging, LedFx API helpers |
 | `scripts/route_yt_bus.sh` | Keeps audio routed into `LedFx_Bus` |
 | `config/ledfx_config.json` | Golden LedFx config (copied to `~/.ledfx/config.json.golden`) |
+| `config/ledfx_stock.json` | Base LedFx effect per virtual |
+| `plugins/dennyangelo.py` | Custom LedFx effect plugin |
 | `systemd/openrgb.service` | `systemd --user` unit for OpenRGB SDK server (`6742`) |
-| `systemd/ledfx.service` | `systemd --user` unit for LedFx (`8888`) |
+| `systemd/ledfx.service` | `systemd --user` unit for LedFx |
 | `autostart/OpenRGB.desktop` | Backup copy of the removed duplicate autostart entry |
 
 ## Install on a fresh machine
 
 ```fish
-git clone https://github.com/dennyangelo/arch-poormans-audiosync-ambilight.git ~/govee-ledfx-sync
-cd ~/govee-ledfx-sync
+git clone https://github.com/dennyangelo/arch-poormans-audiosync-ambilight.git ~/arch-poormans-audiosync-ambilight
+cd ~/arch-poormans-audiosync-ambilight
 chmod +x install.sh
 ./install.sh
 ```
+
+The repo can live anywhere: `install.sh` symlinks the Fish function, which finds its way back to the repo (or set `set -Ux ANGELO_DIR /path/to/repo`).
 
 After installing:
 
 1. Pair the Bluetooth speaker (`40:C1:F6:92:40:F6`) once if you use `angelo box`.
 2. Make sure `ledfx` is installed (`angelo` checks `PATH`, Flatpak, and `~/govee-env`).
-3. Make sure your Philips Ambilight TV is connected via ethernet for Wake-on-LAN, and verify the IP (`192.168.2.30` / `192.168.2.20`) matches your local network.
+3. Check the IPs / MACs of your TV and the Govee MAC in `config/angelo/settings.conf`. Connect the TV via ethernet for Wake-on-LAN.
+4. Run `./install.sh --check` to verify everything.
 
 ## Troubleshooting
 
-* **Keyboard resets to default Logitech wave after unplugging:** run `angelo <mode> [color] [--bg]` — it checks Direct mode on device `1` and restarts OpenRGB cleanly if the handle went stale.
+* **Something doesn't light up:** `angelo status` shows what runs and the latest errors; `angelo logs <name>` shows the full log.
+* **Lights don't react to the music:** `angelo <device> <color> --restart` restarts LedFx from the golden config.
+* **TV screen turns on although the TV was off:** your TV drops off the network in standby, so Lounge Light can't be reached. `angelo logs ambilight` says so. Check *Switch on with Wi-Fi / network standby* in the TV settings, or set `screen_off_if_tv_was_off = no`.
+* **Keyboard resets to default Logitech wave after unplugging:** run `angelo <device> [color]`. It checks Direct mode on the keyboard and restarts OpenRGB cleanly if the handle went stale.
 * **Duplicate OpenRGB devices (`0..5`):** check `pgrep -af openrgb` and `ls ~/.config/autostart/` to make sure only `openrgb.service` is launching it.
 * **OpenRGB timeout:** verify port `6742` is listening with `ss -tulpn | grep 6742`.
-* **Colors or `--bg` not updating:** check `python3 ~/govee-ledfx-sync/sync_openrgb_ids.py status orange --bg` to confirm LedFx responds on `127.0.0.1:8888`.
+* **Bluetooth device won't connect:** pair & trust it once: `bluetoothctl pair <MAC>; bluetoothctl trust <MAC>`.
