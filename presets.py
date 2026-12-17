@@ -78,6 +78,39 @@ def clamp_roll(value):
     return round(max(0.0, min(MAX_GRADIENT_ROLL, value)), 2)
 
 
+# Physical x-position (key units from the left edge) of every LED in the
+# 'pro-gaming-keyboard-keys' virtual (Logitech G Pro TKL ISO, OpenRGB LEDs 5..92, in order).
+# Lets the build-up fill the keyboard left -> right across ALL rows at once.
+KEYBOARD_KEY_X = [
+    0.5, 2.5, 3.5, 4.5, 5.5, 7.0, 8.0, 9.0, 10.0, 11.5, 12.5, 13.5, 14.5, 15.75, 16.75, 17.75,  # Esc F1-F12 PrtSc ScrLk Pause
+    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 14.0, 15.75, 16.75, 17.75,  # ` 1-0 - = Bksp Ins Home PgUp
+    0.75, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 15.75, 16.75, 17.75,  # Tab Q-P [ ] Del End PgDn
+    0.9, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, 9.25, 10.25, 11.25, 12.25, 13.25, 14.3,  # Caps A-L ; ' # Enter
+    0.6, 1.75, 2.75, 3.75, 4.75, 5.75, 6.75, 7.75, 8.75, 9.75, 10.75, 11.75, 13.6, 16.75,  # LShift \ Z-/ RShift Up
+    0.6, 1.9, 3.1, 6.9, 10.6, 11.9, 13.1, 14.4, 15.75, 16.75, 17.75,  # LCtrl Win Alt Space AltGr Fn Menu RCtrl Left Down Right
+]
+
+
+def hex_to_rgb(hex_color):
+    h = hex_color.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def pixel_colors_to_gradient(colors):
+    """Exact per-pixel colors -> a CSS gradient with hard edges (equal neighbours merged)."""
+    n = len(colors)
+    if n == 1:
+        return f"linear-gradient(90deg, {colors[0]} 0%, {colors[0]} 100%)"
+    stops = [f"{colors[0]} 0%"]
+    for i in range(1, n):
+        if colors[i] != colors[i - 1]:
+            edge = round((i - 0.5) / (n - 1) * 100, 2)
+            stops.append(f"{colors[i - 1]} {edge}%")
+            stops.append(f"{colors[i]} {edge}%")
+    stops.append(f"{colors[-1]} 100%")
+    return "linear-gradient(90deg, " + ", ".join(stops) + ")"
+
+
 class Preset:
     name = ""
     description = ""
@@ -199,7 +232,8 @@ class DynamicPreset(Preset):
     # Build-up: charging animation until the drop.
     RISE_SECONDS_FOR_BUILD = 1.5   # music getting louder for this long = build-up
     CHARGE_BEATS = 16              # beats to go from empty to fully charged
-    CHARGE_UPDATE_SECONDS = 0.4
+    CHARGE_UPDATE_SECONDS = 0.2
+    TEMPO_UP_FOR_BUILD = 0.12      # tempo_mult rise (~15 BPM) that counts as a build-up
 
     def __init__(self):
         self.last_push = 0.0
@@ -213,6 +247,7 @@ class DynamicPreset(Preset):
         self.last_kick_time = 0.0
         self.slam = False
         self.slam_last_hot = 0.0
+        self.tempo_history = []      # (time, tempo_mult) for 'tempo goes up' detection
         self.building = False
         self.build_started = 0.0
         self.build_ended = 0.0
@@ -239,7 +274,7 @@ class DynamicPreset(Preset):
                     self.slam_last_hot = now           # sequence still going
                 elif now - self.slam_last_hot >= self.SLAM_HOLD_SECONDS:
                     self.slam = False
-            rising = beats.rising_for(now) >= self.RISE_SECONDS_FOR_BUILD
+            rising = beats.rising_for(now) >= self.RISE_SECONDS_FOR_BUILD or self.tempo_going_up(beats, now)
         else:
             rising = False
 
@@ -256,6 +291,14 @@ class DynamicPreset(Preset):
         self.building = False
         return self.STAGE_CALM if self.calm else self.STAGE_GROOVE
 
+    def tempo_going_up(self, beats, now):
+        """Kicks/snares speeding up (typical pre-drop roll): tempo up >= ~15 BPM within 4 s."""
+        self.tempo_history.append((now, beats.tempo_mult))
+        while self.tempo_history and now - self.tempo_history[0][0] > 4.0:
+            self.tempo_history.pop(0)
+        oldest = min(t for _, t in self.tempo_history)
+        return beats.tempo_mult - oldest >= self.TEMPO_UP_FOR_BUILD and beats.recent_kicks >= 2
+
     def charge_level(self, ctx, tempo_mult, now):
         """0 -> 1 over CHARGE_BEATS beats of build-up (or faster if the climax is already high)."""
         beats_elapsed = (now - self.build_started) / (0.468 / max(0.5, tempo_mult))
@@ -264,13 +307,34 @@ class DynamicPreset(Preset):
         by_climax = (beats.climax_level - 0.35) / 0.2 if beats is not None else 0.0
         return round(max(0.0, min(1.0, max(by_time, by_climax))), 2)
 
-    def charge_settings(self, ctx, role, tempo_mult, charge):
-        """The parts of the charging animation that ramp up (no color keys: updated in place)."""
+    def charge_fill_gradient(self, ctx, vid, charge):
+        """Keyboard fills up left -> right as the build-up charges: lit keys in your color with a
+        white front edge, the rest dark. Fully lit + fast pulsing right before the drop."""
+        n = ctx.virtual_pixels.get(vid, 0) if hasattr(ctx, "virtual_pixels") else 0
+        if n == len(KEYBOARD_KEY_X) and self.role(ctx, vid) == "keyboard":
+            width = max(KEYBOARD_KEY_X)
+            positions = [x / width for x in KEYBOARD_KEY_X]
+        else:
+            n = max(1, n or 8)
+            positions = [i / max(1, n - 1) for i in range(n)]
+        dark = hex_to_rgb(ctx.hex_dark)
+        unlit = "#%02x%02x%02x" % tuple(int(c * 0.25) for c in dark)
+        front = charge * 1.04           # reaches past the last key at 100%
+        colors = []
+        for pos in positions:
+            if pos > front:
+                colors.append(unlit)
+            elif front - pos < 0.07:
+                colors.append("#ffffff")  # the charging front
+            else:
+                colors.append(ctx.hex_mid)
+        return pixel_colors_to_gradient(colors)
+
+    def charge_settings(self, ctx, vid, charge):
+        """Updated in place several times per second (no color keys -> no effect rebuild)."""
         return {
-            "multiplier": round(0.15 + 0.85 * charge, 2) if role != "logo" else 1.0,
-            "background_brightness": round(0.05 + 0.55 * charge, 2),
-            "gradient_roll": clamp_roll((1.5 + 8.5 * charge) * min(1.0, ctx.speed) * max(1.0, tempo_mult)),
-            "decay": self.flash_decay(tempo_mult, ctx.speed, 0.6 - 0.4 * charge),
+            "gradient": self.charge_fill_gradient(ctx, vid, charge),
+            "modulation_speed": round(0.15 + 0.85 * charge * charge, 2),   # pulse faster as it charges
         }
 
     def real_strobe_decay_rate(self, tempo_mult, speed, beat_fraction):
@@ -399,18 +463,23 @@ class DynamicPreset(Preset):
             return "real_strobe", cfg
 
         if build:
-            # Charging up: a bar that grows from the center, a glow that gets brighter and colors
-            # that move faster, until the drop explodes into full-keyboard flashes.
+            # Charging up: the keyboard (and mouse, logo, TV) fill left -> right over ~16 beats,
+            # pulsing faster and faster, until the drop explodes into the full-power strobe.
             charge = self.charge_level(ctx, tempo_mult, time.time())
-            cfg = dict(common)
-            cfg.update({
-                "frequency_range": "Lows (beat+bass)" if role != "logo" else "Bass",
-                "mirror": role != "logo",
-                "blur": 1.0 if role != "logo" else 0.0,
-                "background_color": ctx.hex_mid,
-            })
-            cfg.update(self.charge_settings(ctx, role, tempo_mult, charge))
-            return "blade_power_plus", cfg
+            cfg = {
+                "brightness": 1.0,
+                "background_color": "#000000",
+                "background_brightness": 0.0,
+                "blur": 0.0,
+                "flip": False,
+                "mirror": False,
+                "gradient_roll": 0.0,
+                "speed": 1.0,
+                "modulate": True,
+                "modulation_effect": "breath",
+            }
+            cfg.update(self.charge_settings(ctx, vid, charge))
+            return "gradient", cfg
 
         cfg = dict(common)
         cfg["gradient_roll"] = self.rainbow_roll(ctx)
@@ -498,7 +567,7 @@ class DynamicPreset(Preset):
             if now - self.last_charge_update >= self.CHARGE_UPDATE_SECONDS:
                 charge = self.charge_level(ctx, tempo_mult, now)
                 for vid in self.driven_virtuals(ctx):
-                    ctx.push(vid, "blade_power_plus", self.charge_settings(ctx, self.role(ctx, vid), tempo_mult, charge))
+                    ctx.push(vid, "gradient", self.charge_settings(ctx, vid, charge))
                 self.last_charge_update = now
             return
 

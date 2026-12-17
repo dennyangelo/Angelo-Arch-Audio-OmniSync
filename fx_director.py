@@ -76,6 +76,7 @@ def main():
     monitor = AudioLevelMonitor(logger=log).start()
     beats = BeatTracker(monitor.levels)
     ctx.beats = beats  # presets can read beats.activity / beats.recent_kicks
+    ctx.virtual_pixels = {vid: info.get("pixel_count", 0) for vid, info in virtuals.items()}
     frame_seconds = 1.0 / max(10.0, args.fps)
     while True:
         now = time.time()
