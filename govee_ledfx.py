@@ -288,7 +288,9 @@ class StageFx:
             elif prev[1] == "strobe" and self._kind == "strobe_dark":
                 self._xfade = None
             else:
-                self._xfade = (now, [o[:3] for o in self._last_out], 0.4 if prev[1] in self.INSTANT else 0.8)
+                calmer = prev[0] == "drop" and self.stage != "drop"
+                self._xfade = (now, [o[:3] for o in self._last_out],
+                               0.6 if prev[1] in self.INSTANT else (2.5 if calmer else 1.5))
         self._key = key
         xf = getattr(self, "_xfade", None)
         if xf is not None:
@@ -310,7 +312,7 @@ class StageFx:
         beat = 60.0 / self.bpm
         # flash fades to ~10% within ~0.3 beat (EXTREME) / ~0.55 beat (calmer stages): ease-out
         # short enough that the strip is clearly OFF again before the next kick (aan/uit op de kick)
-        fade = 0.4 if self.stage == "drop" else (0.5 if self.stage in ("groove", "build") else 0.7)
+        fade = 0.55 if self.stage == "drop" else (0.7 if self.stage in ("groove", "build") else 0.8)
         self.kick_env *= 0.1 ** (dt / (fade * beat))
         self.poll_sync(now)
         seq = levels.get("kick_seq", 0)
@@ -378,7 +380,7 @@ class StageFx:
             zones = [lerp_color(base[z], top, bloom[z]) for z in range(5)]
         elif st in ("groove", "build"):
             # your color + white flowing over the strip, gently brighter on every kick
-            level = 0.06 + 0.08 * bass + 0.3 * swell + 0.94 * k              # off -> 100% on the kick
+            level = 0.16 + 0.08 * bass + 0.22 * swell + 0.78 * k              # soft glow -> 100% on the kick
             peak = WHITE if self.loud >= 0.85 else lerp_color(light, mid, 0.3)   # white = max power only
             rainbow = []
             for c in RAINBOW:
@@ -396,16 +398,16 @@ class StageFx:
             for c in RAINBOW:
                 cycle += [c, mid]
             w = min(1.0, self.white / 0.85)
-            level = 0.04 + 0.06 * bass + 0.35 * swell + 0.96 * k                # off -> 100% on the kick
-            zones = [scale(lerp_color(c, WHITE, w * (0.5 + 0.4 * k)), level) for c in roll(cycle, 2.0, 1.3)]
+            level = 0.12 + 0.06 * bass + 0.25 * swell + 0.88 * k                # glow -> 100% on the kick
+            # white scene: the rainbow melts into your color's warm tints (gold, not washed-out
+            # pastel) and every kick flashes WHITE over it
+            gold = roll([mid, warm, light, mid, cool], 1.0, 0.8)
+            zones = [scale(lerp_color(lerp_color(c, g, w), WHITE, w * k), level)
+                     for c, g in zip(roll(cycle, 2.0, 1.3), gold)]
         bri = self.bri
         if now - self.strobe_at < 0.07 and self.strobe_rgb is not None:
             self._kind = "strobe"
             return [(*scale(self.strobe_rgb, bri), 1.0)] * 15   # STROBE with keyboard/mouse/TV, no smoothing
-        if now - self.strobe_at < 1.0 and st == "drop":
-            self._kind = "strobe_dark"
-            dimmed = [scale(z, 0.08 * bri) for z in zones]      # ...and dark in between (a hint of color)
-            return [(*dimmed[i // 3], 1.0) for i in range(15)]
         if self.rise is not None and now - self.rise[0] < 0.6 and st != "drop":
             # build-up: on/off together with the keyboard, whiter + brighter as it climbs
             self._kind = "rise"
@@ -686,8 +688,8 @@ async def run_strip_bridge():
                             # smooth like the keyboard: quick (not instant) rise, soft fall
                             drop = stage_fx.stage == "drop"
                             kicky = drop or stage_fx.stage in ("groove", "build")
-                            attack_alpha = 0.72 if kicky else 0.45          # on the kick: a quick, smooth bump
-                            decay_alpha = 0.45 if kicky else 0.2            # and off again before the next
+                            attack_alpha = 0.6 if kicky else 0.35           # on the kick: a quick, smooth bump
+                            decay_alpha = 0.22 if kicky else 0.12           # soft tail, no on/off stutter
                         else:
                             raw_targets = []
                         for i in range(num_pixels if not raw_targets else 0):

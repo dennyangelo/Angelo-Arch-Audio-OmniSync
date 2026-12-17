@@ -385,20 +385,23 @@ class Preset:
             # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
             # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
             # color (light) -> on/off strobing on AND between the kicks
-            st["strobe"] = [(now + 0.19, (hue, sat, 45 * dim))]      # down to a dim glow, not black
-            if beat_len >= 0.36:
-                off = (hue, 0, 255 * dim) if heavy else (hue + sway, sat * 0.6, 200 * dim)
-                st["strobe"].append((now + beat_len / 2, off))
+            st["strobe"] = []                                        # the decay below fades it smoothly
+            if beat_len >= 0.4:
+                st["strobe"].append((now + beat_len / 2, (hue, 0, 230 * dim)))   # off-beat white
             st["kick_t"], st["kick_level"] = now, 255
+            st["flash_color"] = (f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white))
             return
-        if strobe:
-            if st.get("strobe") and now >= st["strobe"][0][0]:
+        if strobe and st.get("strobe"):
+            if now >= st["strobe"][0][0]:
                 _t, (h_, s_, b_) = st["strobe"].pop(0)
-                send(h_, s_, b_)
+                send(h_, s_, b_, speed=255)
+                st["kick_t"], st["kick_level"], st["flash_color"] = now, b_ / max(0.05, dim), (h_, s_)
                 if b_ > 150:                                 # the off-beat white flash: Govee too
                     self.share_kick(now + tv.LATENCY, (h_ % 256) / 255, s_ / 255, 0.8, mode, strobe=True,
                                     grid=True)
-            return
+                return
+            if st["strobe"][0][0] - now < 0.22:
+                return                                       # keep the TV free for the off-beat flash
 
         if fire:
             st["index"] += 1
@@ -412,7 +415,7 @@ class Preset:
                     r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
                 f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
                 f_sat = 0.0 if st["index"] % 4 == 3 and loud >= 0.85 else f_sat * 0.85   # white punch only at full power
-                st["flash_color"] = (f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white))
+                st["flash_color"] = (f_hue * 255, f_sat * 255 * (1.0 - white))    # white scene: white kicks
             elif mode == "kicks":
                 # your color, a whiter one every other kick only when it's really loud
                 shift = (0, -20, 0, 20)[st["index"] % 4]           # your color / amber / your color / lime
@@ -467,7 +470,7 @@ class Preset:
         else:
             c_hue, c_sat = hue + sway * 0.6, sat             # your color glow, breathing with the bass
         h_, s_, b_ = eased(c_hue, c_sat, round(level / 10) * 10 * dim)
-        send(h_, s_, b_, delta=(10, 40, 30), speed=150)
+        send(h_, s_, b_, delta=(10, 40, 30), speed=80)       # calmer color animation between the kicks
 
 
 # ---------------------------------------------------------------------------
@@ -1299,7 +1302,7 @@ class DynamicPreset(Preset):
             for c in self.TV_RAINBOW:
                 rainbow += [c, mid]
             c = lerp(groove, roll(rainbow, 2.0, 1.3), colorful)   # yellow -> colored, gradually
-            return scale(c, 0.06 + 0.08 * bass + 0.3 * swell)
+            return scale(c, 0.16 + 0.08 * bass + 0.22 * swell)
         if stage == "synth":
             lvl = 0.12 + 0.45 * max(0.0, math.sin(beats_now * math.pi * 0.5 - z * 0.8)) ** 2 + 0.2 * bass
             return scale(roll([mid, warm, light, cool, mid, scale(warm, 0.6)], 0.5, 0.6), lvl)
@@ -1307,7 +1310,8 @@ class DynamicPreset(Preset):
         for c in self.TV_RAINBOW:
             cycle += [c, mid]
         w = min(1.0, self.white / 0.85)
-        return scale(lerp(roll(cycle, 2.0, 1.3), white, w * 0.5), 0.04 + 0.06 * bass + 0.35 * swell)
+        gold = roll([mid, warm, light, mid, cool], 1.0, 0.8)         # white scene: gold between white kicks
+        return scale(lerp(roll(cycle, 2.0, 1.3), gold, w), 0.12 + 0.06 * bass + 0.25 * swell)
 
     def shared_grid(self, now):
         """[anchor, period] of the beat grid (seen in the last 3 s) for the off-beat swell."""
