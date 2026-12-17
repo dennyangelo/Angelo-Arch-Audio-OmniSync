@@ -164,6 +164,8 @@ run_check
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+mkdir -p "$HOME/.ledfx" && cp -u "$REPO_DIR/config/ledfx_config.json" "$HOME/.ledfx/config.json.golden" 2>/dev/null || true
+
 echo "Installing systemd user services & removing duplicate OpenRGB autostart..."
 mkdir -p ~/.config/systemd/user
 cp -u "$REPO_DIR/systemd/openrgb.service" ~/.config/systemd/user/openrgb.service 2>/dev/null || true
