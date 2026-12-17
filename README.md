@@ -10,7 +10,7 @@ Run `angelo box <color>` and everything fires up in one go:
 
 1. Connects directly to your Bluetooth speaker (`box`) or headphones (`koptelefoon`), or any other output you add yourself.
 2. Turns on your **Govee H6125** LED strip over **BLE** and switches it to the chosen audio-reactive color preset.
-3. Drops your **Philips Ambilight TV** straight into music-reactive mode with the full matching color palette:
+3. Makes your **Philips Ambilight TV** follow the music. This TV refuses free colors over its API, so angelo drives its built-in color styles: **idle** = the style that fits your color (the TV animates it slowly itself), **kicks** = a short white flash on every kick of a real kick pattern, **hard parts** = fast red / green / blue / white flashing (on every kick and halfway in between). `angelo ambi off` puts your own Ambilight style back.
    * **TV already on:** the screen stays on, only the Ambilight follows the music.
    * **TV off:** only the Ambilight lights up (Lounge Light), the screen stays off. *(Wakes it over the network with Wake-on-LAN if needed. Make sure your TV is hooked up with an ethernet cable.)*
    * `angelo off` puts the TV back exactly how it was.
@@ -107,7 +107,7 @@ angelo device remove <name>
 | Preset | Look |
 | --- | --- |
 | `default` | Smooth `wavelength` in your color with white peaks; gets brighter, faster and more contrasty on drops. Exactly the original `angelo` look. |
-| `dynamic` | Follows the song in stages, driven by the real measured BPM. **Calm** (no kicks for 2.5 s and soft): never dark: your color softly on as a base, the **melody** (mids) gently moves over it from the center, in your color only. **Pulse** (a few kicks inside calm music): every kick blooms from the center in **your color gradient** (dark → color → light → a touch of white), no rainbow. **Groove** (a steady beat: 3 kicks *and* a clear tempo): the *Trippy Visualizer* blinking: your color underneath, the peaks are **R + G + B side by side that blend into white**, real white and your color, rolling at max speed. **Synth** (held synth notes, detected with an FFT: clear notes that hold, unlike drums or vocals): the keyboard plays the **melody** in R+G+B→white and your color. **EXTREME** (techno / hardstyle: tempo ≥ 138 BPM with kicks; a kick sequence with loud bass; or a big drop): every kick slams the rainbow (your color in between, white bursts) across the **whole keyboard**, black in between. **Build-up** (the tempo really climbs for ~12 s): the trippy look on the kick band, bars growing and flashes getting snappier. The **G logo + 4 top LEDs and the mouse** flash together on every kick and **switch sides on every kick** (center out ↔ edges in); in EXTREME the keyboard does that too. **Transitions:** crossfades plus a brightness fade-in per stage (slow glow into calm, instant full power into EXTREME). `detect:` scales all thresholds. The **Govee strip**'s white kick flashes become fast rainbow flashes. |
+| `dynamic` | Follows the song in stages, driven by the real measured BPM. **Calm** (no regular kick pattern for 2.5 s): never dark: your color softly on as a base, the **melody** (mids) gently moves over it from the center, in your color only. **Pulse** (a few kicks inside calm music): every kick blooms from the center in **your color gradient** (dark → color → light → a touch of white), no rainbow. **Groove** (a **regular kick pattern**: the kicks keep an even interval or sit on the measured beat grid, so piano chords and singing never start it): the *Trippy Visualizer* blinking: your color underneath, the peaks are **R + G + B side by side that blend into white**, real white and your color, rolling at max speed. **Synth** (held synth notes, detected with an FFT: clear notes that hold, unlike drums or vocals): the keyboard plays the **melody** in R+G+B→white and your color. **EXTREME** (techno / hardstyle: tempo ≥ 138 BPM with kicks; a kick sequence with loud bass; or a big drop): every kick slams the rainbow (your color in between, white bursts) across the **whole keyboard**, black in between. **Build-up** (the tempo really climbs for ~12 s): the trippy look on the kick band, bars growing and flashes getting snappier. The **G logo + 4 top LEDs and the mouse** only flash while a real kick pattern plays (otherwise a soft base, no blinking on piano/vocals), together on every kick, and **switch sides on every kick** (center out ↔ edges in); in EXTREME the keyboard does that too. **Transitions:** crossfades plus a brightness fade-in per stage (slow glow into calm, instant full power into EXTREME). `detect:` scales all thresholds. The **Govee strip**'s white kick flashes become fast rainbow flashes. |
 
 Both presets drive the keyboard, mouse and TV. The Govee strip always runs its own BLE renderer (kick punches) in the same color; a preset can pass it extra flags via `govee_args` (`dynamic` uses `--rainbow-peaks`).
 
@@ -160,7 +160,7 @@ Everything you'd want to tweak is in [`config/angelo/settings.conf`](config/ange
 * **Mouse:** Logitech G502 X PLUS Wireless (`g502-x-plus`, OpenRGB ID `0`, 8 pixels)
 * **Motherboard:** ASRock B650M Pro RS WiFi (`asrock-b650m-pro-rs`, OpenRGB ID `2`, 1 pixel)
 * **LED Strip:** Govee H6125 (Bluetooth LE via `bleak`)
-* **TV:** Philips 55PUS6262 Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` + DDP bridge on `4049/udp`, IPs `192.168.2.30` / `192.168.2.20`)
+* **TV:** Philips 55PUS6262 Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` (Ambilight driven via its color styles by `fx_director.py`), IPs `192.168.2.30` / `192.168.2.20`)
 * **Audio outputs:**
   * `koptelefoon`: DT 770 Pro (Ryzen HD Audio, `10_00.6` analog stereo)
   * `box`: Bluetooth speaker (`40:C1:F6:92:40:F6`)
@@ -204,7 +204,7 @@ PipeWire null sink: LedFx_Bus  ──►  active output (any device from devices
 | `fx_director.py` | Background process that runs the chosen preset on the LedFx desk/TV virtuals |
 | `audio_monitor.py` | Audio levels from `LedFx_Bus` + kick/tempo/drop detection |
 | `govee_ledfx.py` | Govee H6125 BLE bridge (runs inside `~/govee-env`) |
-| `philips_ambilight_ddp.py` | Philips Ambilight DDP bridge (`4049/udp`) |
+| `philips_ambilight_ddp.py` | Old DDP bridge (`4049/udp`), not used anymore: this TV refuses manual Ambilight colors |
 | `philips_tv.py` | TV power / Lounge Light / Wake-on-LAN logic (`python3 philips_tv.py status`) |
 | `angelo_common.py` | Shared paths, colors, settings loader, logging, LedFx API helpers |
 | `scripts/route_yt_bus.sh` | Keeps audio routed into `LedFx_Bus` |

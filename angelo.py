@@ -753,8 +753,7 @@ def start_room_bridges(settings, req):
     if settings.getboolean("tv", "enabled", fallback=True):
         if req.notv:
             start_background("philips_tv", [sys.executable, REPO_DIR / "philips_tv.py", "restore"])
-        else:
-            start_background("ambilight", [sys.executable, REPO_DIR / "philips_ambilight_ddp.py"])
+        # TV on: fx_director drives the Ambilight itself (--philips), from the same kick detection.
     if req.nogovee:
         if settings.getboolean("govee", "enabled", fallback=True):
             start_background("govee", [govee_python(settings), REPO_DIR / "govee_ledfx.py", "--off"])
@@ -782,7 +781,7 @@ def configure_ledfx_virtuals(settings, req, stock):
     rooms = room_virtuals(settings)
     leds_on = not req.noleds
     for kind, vid in rooms.items():
-        on = leds_on and not (kind == "govee" and req.nogovee) and not (kind == "tv" and req.notv)
+        on = leds_on and not (kind == "govee" and req.nogovee) and kind != "tv"   # TV: driven directly, no LedFx
         if vid not in live:
             log.warning("LedFx has no virtual '%s' ([%s] virtual in settings.conf)", vid, kind)
             continue
@@ -797,8 +796,7 @@ def configure_ledfx_virtuals(settings, req, stock):
     for vid in desk:
         if vid in live and not live[vid].get("active"):
             set_virtual_active(vid, True)
-    tv = rooms.get("tv") if leds_on and not req.notv else None
-    return desk, tv
+    return desk, None
 
 
 # ---------------------------------------------------------------------------
@@ -866,6 +864,8 @@ def command_start(req, settings):
                     f"--speed={req.speed}", f"--fps={60 if req.device.govee_fast else 35}",
                     f"--desk={','.join(desk)}", f"--tv={tv or ''}",
                     f"--detect={req.detect}", f"--opacity={req.opacity}"]
+    if not req.noleds and not req.notv and settings.getboolean("tv", "enabled", fallback=True):
+        director_cmd.append("--philips")
     if req.bg:
         director_cmd.append("--bg")
     director = start_background("fx_director", director_cmd)
@@ -976,7 +976,7 @@ def command_status(settings):
     say(f"OpenRGB     : {'listening on ' + str(OPENRGB_PORT) if openrgb_port_open() else 'not listening'}")
     say(f"FX director : {state(process_running('fx_director.py'))}")
     say(f"Govee bridge: {state(process_running('govee_ledfx.py'))}")
-    say(f"TV bridge   : {state(process_running('philips_ambilight_ddp.py'))}")
+    say(f"TV Ambilight: {state(process_running('fx_director.py.*--philips'))} (music via its color styles)")
     say(f"Audio router: {state(process_running('route_yt_bus.sh'))}")
     say(f"Default out : {run(['pactl', 'get-default-sink']).strip()}")
     try:

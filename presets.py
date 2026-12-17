@@ -18,6 +18,7 @@ ADDING A PRESET
 import time
 
 from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
+from philips_tv import FLASH_CYCLE, HOME_STYLE, STYLE_RED, STYLE_WHITE
 
 MAX_GRADIENT_ROLL = 10.0  # LedFx schema maximum
 
@@ -151,6 +152,35 @@ class Preset:
     def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
         raise NotImplementedError
 
+    # --- TV Ambilight (via its built-in color styles, see philips_tv.AmbilightStyles) ----------
+    TV_KICK_FLASH_SECONDS = 0.14
+
+    def tv_frame(self, ctx, mode, now, beat_seconds=0.47):
+        """mode: 'idle' = home style (the TV animates it slowly itself, no blinking),
+        'kicks' = short white flash on every kick of a real kick pattern,
+        'flash' = hard parts: a new color on every kick AND halfway to the next one."""
+        tv = getattr(ctx, "tv_styles", None)
+        beats = getattr(ctx, "beats", None)
+        if tv is None or beats is None:
+            return
+        home = HOME_STYLE.get(ctx.color_name, STYLE_RED)
+        state = self.__dict__.setdefault("_tv", {"flash_until": 0.0, "index": 0, "half_due": None})
+        if mode == "idle":
+            tv.set(home)
+            return
+        if mode == "kicks":
+            if beats.kick_candidate:
+                state["flash_until"] = now + self.TV_KICK_FLASH_SECONDS
+            tv.set(STYLE_WHITE if now < state["flash_until"] else home)
+            return
+        if beats.kick_candidate:                       # flash
+            state["index"] = (state["index"] + 1) % len(FLASH_CYCLE)
+            state["half_due"] = now + beat_seconds / 2
+        elif state["half_due"] is not None and now >= state["half_due"]:
+            state["half_due"] = None
+            state["index"] = (state["index"] + 1) % len(FLASH_CYCLE)
+        tv.set(FLASH_CYCLE[state["index"]])
+
 
 # ---------------------------------------------------------------------------
 # default: the original angelo look (moved here from govee_ledfx.py)
@@ -227,6 +257,12 @@ class DefaultPreset(Preset):
             self.apply_colors(ctx, round(tempo_mult, 2), round(climax_level, 2), self.all_virtuals(ctx))
             self.last_bucket = bucket
             self.last_push = now
+        beats = getattr(ctx, "beats", None)
+        if beats is not None and beats.kicks_regular:
+            self.last_pattern = now
+        drums = now - getattr(self, "last_pattern", -10.0) < 1.5
+        self.tv_frame(ctx, "flash" if drums and bucket == 2 else ("kicks" if drums else "idle"), now,
+                      0.468 / max(0.5, tempo_mult))
 
 
 # ---------------------------------------------------------------------------
@@ -249,16 +285,12 @@ class DynamicPreset(Preset):
 
     STAGE_CALM, STAGE_GROOVE, STAGE_BUILD, STAGE_DROP, STAGE_SYNTH = "calm", "groove", "build", "drop", "synth"
     STAGE_PULSE = "pulse"          # kicks inside calm music: flashes in YOUR color gradient, no rainbow
-    PULSE_KICKS = 2                # kicks within 1.6 s (scaled by detect)
     PULSE_HOLD_SECONDS = 2.5
     CALM_BASE = 0.22               # calm: your color always softly on, the melody moves on top
 
     # Calm parts (no kicks): your color softly on + the melody moving over it (calm_effect).
     SECONDS_WITHOUT_KICKS_FOR_CALM = 2.5
-    CALM_ACTIVITY = 0.38          # below this (and no kicks) = calm
-    KICKS_TO_LEAVE_CALM = 3       # kicks within 1.6 s that bring the blinking back...
-    BEAT_CONFIDENCE_TO_LEAVE_CALM = 0.5   # ...and a steady beat (not just a sung intro with a few hits)
-    LEAVE_CALM_ACTIVITY = 0.55    # or the music is simply busy/loud enough
+    LEAVE_CALM_ACTIVITY = 0.3     # a regular kick pattern + this much activity = out of calm (softer music with a kick pattern = pulse)
     # EXTREME stage (the Trippy blinking at full power, whole keyboard on every kick):
     # fast music measured by real BPM (techno / hardstyle), a kick sequence with loud bass, or a big drop.
     EXTREME_ENTER_BPM, EXTREME_EXIT_BPM = 138.0, 132.0
@@ -301,6 +333,9 @@ class DynamicPreset(Preset):
         self.flip_state = {}           # vid -> current flip, toggled on kicks
         self.flip_due = None           # time the next kick-flip is applied
         self.pulse_until = 0.0
+        self.last_pattern = 0.0
+        self.drums = False
+        self.gate_pushed = None        # logo/mouse multiplier state pushed to LedFx
 
     # --- helpers --------------------------------------------------------
     def thresholds(self, ctx):
@@ -309,11 +344,9 @@ class DynamicPreset(Preset):
         d = max(0.25, min(4.0, getattr(ctx, "detect", 1.0)))
         enter_bpm = max(110.0, min(175.0, self.EXTREME_ENTER_BPM - 15.0 * (d - 1.0)))
         return {
-            "leave_calm_kicks": max(1, round(self.KICKS_TO_LEAVE_CALM / d)),
-            "leave_calm_conf": min(0.95, self.BEAT_CONFIDENCE_TO_LEAVE_CALM / d),
             "leave_calm_activity": min(0.95, self.LEAVE_CALM_ACTIVITY / d),
+            "drums_hold": 1.5 * d,
             "calm_seconds": self.SECONDS_WITHOUT_KICKS_FOR_CALM * d,
-            "calm_activity": self.CALM_ACTIVITY / d,
             "enter_bpm": enter_bpm,
             "exit_bpm": enter_bpm - (self.EXTREME_ENTER_BPM - self.EXTREME_EXIT_BPM),
             "run_kicks": max(2, round(self.KICK_RUN_ENTER_KICKS / d)),
@@ -329,17 +362,20 @@ class DynamicPreset(Preset):
         beats = getattr(ctx, "beats", None)
         if beats is not None:
             t = self.thresholds(ctx)
+            # Only a REGULAR kick pattern counts as drums (see BeatTracker.kicks_regular): piano chords
+            # or sung syllables that sound like a kick now and then don't start the trippy FX.
+            if beats.kicks_regular:
+                self.last_pattern = now
+            self.drums = (now - self.last_pattern) < t["drums_hold"]
             if self.calm:
-                steady_beat = beats.bpm_confidence >= t["leave_calm_conf"] or beats.activity >= t["leave_calm_activity"]
-                if beats.recent_kicks >= t["leave_calm_kicks"] and steady_beat:
-                    self.calm = False          # a real beat is back -> blinking
-            elif (now - self.last_kick_time) >= t["calm_seconds"] \
-                    and beats.activity < t["calm_activity"] and climax_level < 0.2:
+                if beats.kicks_regular and beats.activity >= t["leave_calm_activity"]:
+                    self.calm = False          # a real, full beat is back -> blinking
+            elif (now - self.last_pattern) >= t["calm_seconds"] and climax_level < 0.2:
                 self.calm = True
-            kicking = (now - self.last_kick_time) < 1.5
+            kicking = self.drums
             sure = beats.bpm > 0 and beats.bpm_confidence >= self.MIN_BPM_CONFIDENCE
             fast = sure and kicking and beats.bpm >= t["enter_bpm"]
-            kick_run = beats.recent_kicks >= t["run_kicks"] and beats.activity >= t["run_activity"]
+            kick_run = self.drums and beats.recent_kicks >= t["run_kicks"] and beats.activity >= t["run_activity"]
             if not self.calm and (fast or kick_run or climax_level >= 0.55):
                 self.extreme, self.extreme_last_hot = True, now
             elif self.extreme:
@@ -369,8 +405,7 @@ class DynamicPreset(Preset):
         if beats is not None and beats.synth:
             return self.STAGE_SYNTH     # held synth notes (lead, pads, supersaw chords)
         if self.calm:
-            d = max(0.25, min(4.0, getattr(ctx, "detect", 1.0)))
-            if beats is not None and beats.recent_kicks >= max(1, round(self.PULSE_KICKS / d)):
+            if self.drums:
                 self.pulse_until = now + self.PULSE_HOLD_SECONDS
             if now < self.pulse_until:
                 return self.STAGE_PULSE
@@ -457,7 +492,7 @@ class DynamicPreset(Preset):
             "background_brightness": self.CALM_BASE,
             "frequency_range": "Mids",
             "mirror": True,
-            "multiplier": {"keyboard": 0.45, "tv": 0.5}.get(role, 0.6),
+            "multiplier": {"keyboard": 0.45, "tv": 0.5}.get(role, 0.0),   # logo/mouse: just the soft base
             "blur": {"keyboard": 3.0, "tv": 2.0}.get(role, 0.5),
             "decay": self.flash_decay(1.0, ctx.speed, 1.4),
             "fix_hues": True,
@@ -475,7 +510,7 @@ class DynamicPreset(Preset):
             "background_brightness": self.CALM_BASE,
             "frequency_range": "Beat",
             "mirror": True,
-            "multiplier": {"keyboard": 0.8}.get(role, 1.0),
+            "multiplier": {"keyboard": 0.8}.get(role, self.gate_level()),
             "blur": {"keyboard": 1.5, "tv": 1.0}.get(role, 0.0),
             "decay": self.flash_decay(tempo_mult, ctx.speed, 0.4),
             "fix_hues": True,
@@ -544,7 +579,7 @@ class DynamicPreset(Preset):
         cfg.update({
             "gradient": self.extreme_gradient(ctx) if drop else self.gradient(ctx),
             "frequency_range": "Beat",
-            "multiplier": 1.0,
+            "multiplier": self.gate_level(),
             "mirror": True,
             "blur": 0.0,
             "decay": self.flash_decay(tempo_mult, ctx.speed, 0.15 if drop else 0.2),
@@ -554,6 +589,11 @@ class DynamicPreset(Preset):
             cfg["background_color"], cfg["background_brightness"] = ("#000000", 0.0) if drop else \
                 (common["background_color"], common["background_brightness"])
         return "blade_power_plus", cfg
+
+    def gate_level(self):
+        """Logo/top LEDs + mouse only flash while a real kick pattern is going; otherwise they
+        just show the soft base (no blinking on piano / vocals / bass notes)."""
+        return 1.0 if self.drums or self.extreme else 0.0
 
     def desk_effect(self, ctx, vid, stage, tempo_mult):
         role = self.role(ctx, vid)
@@ -630,6 +670,7 @@ class DynamicPreset(Preset):
             ctx.push(vid, effect_type, cfg)
             if "flip" in cfg:
                 self.flip_state[vid] = cfg["flip"]
+        self.gate_pushed = self.gate_level()
 
     def kick_flip_targets(self, ctx, stage):
         """Who flips side on every kick: G logo + top LEDs and the mouse always (not in calm),
@@ -650,9 +691,17 @@ class DynamicPreset(Preset):
             ctx.set_brightness(level + (1.0 - level) * eased)
             if progress >= 1.0:
                 self.fade = None
-        if kick_onset:
+        gate = self.gate_level()
+        if gate != self.gate_pushed and self.stage != self.STAGE_CALM:
+            for vid in ctx.desk_virtuals:
+                if self.role(ctx, vid) in ("logo", "mouse"):
+                    ctx.push(vid, "blade_power_plus", {"multiplier": gate})
+            self.gate_pushed = gate
+        if kick_onset and self.drums:
             # flip once this flash has faded, so the NEXT kick comes from the other side
-            self.flip_due = now + self.FLIP_ON_KICK * 0.468 / max(0.5, self.tempo_now)
+            beats = getattr(ctx, "beats", None)
+            kick_at = beats.kick_timestamps[-1] if beats is not None and beats.kick_timestamps else now
+            self.flip_due = max(now, kick_at + self.FLIP_ON_KICK * 0.468 / max(0.5, self.tempo_now))
         if self.flip_due is not None and now >= self.flip_due:
             self.flip_due = None
             for vid in self.kick_flip_targets(ctx, self.stage):
@@ -685,6 +734,8 @@ class DynamicPreset(Preset):
         self.tempo_now = tempo_mult
         stage = self.stage_for(ctx, climax_level, kick_onset, now)
         self.animate(ctx, kick_onset, now)
+        tv_mode = "flash" if self.extreme else ("kicks" if self.drums else "idle")
+        self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
         pushed_stage, pushed_variant = self.pushed_layout
 
         if kick_onset:

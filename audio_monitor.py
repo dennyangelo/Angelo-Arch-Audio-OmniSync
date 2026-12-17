@@ -13,6 +13,7 @@ import math
 import struct
 import subprocess
 import threading
+import time
 from collections import deque
 
 CHUNK_SAMPLES = 256
@@ -73,18 +74,7 @@ class AudioLevelMonitor:
             ]
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             chunk_bytes = 512
-            lp_sub = 0.0
-            lp_kick = 0.0
-            alpha_sub = 0.028
-            alpha_kick = 0.068
-            alpha_air = 0.75      # ~3.5 kHz low-pass: keeps hats / cymbal air out of the synth band
-            lp_air = 0.0
-            prev_bass = 0.0
-            onset_env = self.levels["onset_env"]
-            history = deque(maxlen=FFT_SIZE)
-            chunk_no = 0
-            prev_mags = None
-
+            self.reset_analysis()
             while True:
                 raw = proc.stdout.read(chunk_bytes)
                 if not raw or len(raw) < chunk_bytes:
@@ -92,46 +82,130 @@ class AudioLevelMonitor:
                     if self.logger:
                         self.logger.error("parec audio stream from %s stopped. %s", self.source, err)
                     break
-                samples = struct.unpack("<256h", raw)
-                history.extend(s / 32768.0 for s in samples)
-                chunk_no += 1
-                if chunk_no % 4 == 0 and len(history) == FFT_SIZE:
-                    prev_mags = self._analyse_spectrum(list(history), prev_mags)
-                sum_sq = 0.0
-                sub_sq = 0.0
-                punch_sq = 0.0
-                high_sq = 0.0
-                synth_sq = 0.0
-                for s in samples:
-                    x = s / 32768.0
-                    sum_sq += x * x
-                    lp_sub += alpha_sub * (x - lp_sub)
-                    lp_kick += alpha_kick * (x - lp_kick)
-                    sub_sq += lp_sub * lp_sub
-                    band_punch = lp_kick - lp_sub
-                    punch_sq += band_punch * band_punch
-                    band_high = x - lp_kick
-                    high_sq += band_high * band_high
-                    lp_air += alpha_air * (x - lp_air)
-                    band_synth = lp_air - lp_kick
-                    synth_sq += band_synth * band_synth
-
-                rms = math.sqrt(sum_sq / 256.0)
-                bass = math.log1p(200.0 * (sub_sq + punch_sq) / 256.0)
-                onset_env.append(max(0.0, bass - prev_bass))   # only rising bass energy = kicks
-                prev_bass = bass
-                if rms > 0.0015:
-                    self.levels["rms"] = rms
-                    self.levels["sub_808"] = math.sqrt(sub_sq / 256.0) * 3.1
-                    self.levels["kick_punch"] = math.sqrt(punch_sq / 256.0) * 3.4
-                    self.levels["mid_high"] = math.sqrt(high_sq / 256.0)
-                    self.levels["synth_band"] = math.sqrt(synth_sq / 256.0)
-                    self.levels["active"] = True
+                self.process_chunk(struct.unpack("<256h", raw), time.time())
         except Exception as exc:  # noqa: BLE001 - log every failure, never crash the bridge
             if self.logger:
                 self.logger.exception("Audio monitor crashed: %s", exc)
         self.levels["active"] = False
 
+    # --- analysis (separate from the audio source so it can be tested offline) ---------
+    KICK_MIN_GAP = 0.2            # s, max ~300 BPM
+    KICK_TONAL_GATE = 0.72        # above this the music is mostly notes (piano, vocals): be strict
+    KICK_MIN_RISE = 0.25          # log-energy jump of the deep band
+    KICK_DECAY = 0.9              # log drop from the peak that confirms a kick...
+    KICK_CONFIRM_SECONDS = 0.17   # ...within this time and staying down (kicks are short, notes ring)
+    KICK_LOUD_RANGE = 1.6         # within ~5x of the loudest low end of the last 3 s (no quiet blips)
+    KICK_DEEP_SHARE = 0.08        # the low end must carry a real part of ALL energy (vocals: ~0)
+
+    def reset_analysis(self):
+        self._lp_sub = self._lp_kick = self._lp_air = 0.0
+        self._deep = [0.0, 0.0, 0.0]          # 3x cascaded low-pass ~110 Hz: kick body, no vocals
+        self._prev_bass = self._prev_mid = self._prev_deep = 0.0
+        self._history = deque(maxlen=FFT_SIZE)
+        self._chunk_no = 0
+        self._prev_mags = None
+        self._median = 0.05
+        self._p90 = 0.2
+        self._deep_env = deque(maxlen=190)    # ~3 s of deep-band rises
+        self._deep_levels = deque(maxlen=190)
+        self._deep_loud = 0.0
+        self._pending = None
+        self._tonal_ema = 0.0
+        self._last_kick = -10.0
+        self.levels.update({"kick_seq": 0, "kick_time": 0.0, "kick_cand_seq": 0})
+
+    def process_chunk(self, samples, now):
+        """One 256-sample chunk (16 ms): band levels, onset envelope, FFT features and the
+        kick detector. A kick = a sharp rise of bass energy that clearly beats the rise in the
+        mids (piano / vocal attacks rise in the mids), and is big compared to what is normal
+        in this song (adaptive threshold), stricter when the music is mostly notes."""
+        self._history.extend(v / 32768.0 for v in samples)
+        self._chunk_no += 1
+        if self._chunk_no % 4 == 0 and len(self._history) == FFT_SIZE:
+            self._prev_mags = self._analyse_spectrum(list(self._history), self._prev_mags)
+            self._tonal_ema += (self.levels["tonality"] - self._tonal_ema) * 0.2
+        alpha_sub, alpha_kick, alpha_air = 0.028, 0.068, 0.75
+        lp_sub, lp_kick, lp_air = self._lp_sub, self._lp_kick, self._lp_air
+        d1, d2, d3 = self._deep
+        alpha_deep = 0.042
+        sum_sq = sub_sq = punch_sq = high_sq = synth_sq = deep_sq = 0.0
+        for v in samples:
+            x = v / 32768.0
+            d1 += alpha_deep * (x - d1)
+            d2 += alpha_deep * (d1 - d2)
+            d3 += alpha_deep * (d2 - d3)
+            deep_sq += d3 * d3
+            sum_sq += x * x
+            lp_sub += alpha_sub * (x - lp_sub)
+            lp_kick += alpha_kick * (x - lp_kick)
+            sub_sq += lp_sub * lp_sub
+            band_punch = lp_kick - lp_sub
+            punch_sq += band_punch * band_punch
+            band_high = x - lp_kick
+            high_sq += band_high * band_high
+            lp_air += alpha_air * (x - lp_air)
+            band_synth = lp_air - lp_kick
+            synth_sq += band_synth * band_synth
+        self._lp_sub, self._lp_kick, self._lp_air = lp_sub, lp_kick, lp_air
+        self._deep = [d1, d2, d3]
+
+        rms = math.sqrt(sum_sq / 256.0)
+        bass = math.log1p(200.0 * (sub_sq + punch_sq) / 256.0)
+        mid = math.log1p(200.0 * synth_sq / 256.0)
+        bass_rise = max(0.0, bass - self._prev_bass)
+        mid_rise = max(0.0, mid - self._prev_mid)
+        deep = math.log1p(2000.0 * deep_sq / 256.0)
+        deep_rise = max(0.0, deep - self._prev_deep)
+        self._prev_bass, self._prev_mid, self._prev_deep = bass, mid, deep
+        deep_env = self._deep_env
+        deep_env.append(deep_rise)
+        onset_env = self.levels["onset_env"]
+        onset_env.append(bass_rise)            # only rising bass energy = kicks (also used for BPM)
+        if self._chunk_no % 8 == 0 and len(deep_env) > 60:
+            recent = sorted(deep_env)
+            self._median = recent[len(recent) // 2]
+            self._p90 = recent[int(len(recent) * 0.9)]
+
+        # A kick: the deep band (< ~110 Hz) jumps up sharply, more than the mids do, and stands
+        # out against this song's normal deep-band movement. Strict when it's mostly notes.
+        threshold = max(self.KICK_MIN_RISE, 3.0 * self._median, 0.6 * self._p90)
+        if self._tonal_ema >= self.KICK_TONAL_GATE:
+            threshold *= 1.6
+        self._deep_levels.append(deep)
+        if self._chunk_no % 8 == 0 and len(self._deep_levels) > 60:
+            levels = sorted(self._deep_levels)
+            self._deep_loud = levels[int(len(levels) * 0.9)]
+        # Confirm a candidate: a kick's low end dies fast (~0.1 s), a piano/bass note keeps ringing.
+        # It must not bounce right back up: two ringing bass notes beat against each other and dip too.
+        if self._pending is not None:
+            start, peak, dropped = self._pending
+            age = now - start
+            if age <= 0.05:
+                self._pending = (start, max(peak, deep), False)
+            elif dropped and peak - deep < self.KICK_DECAY - 0.75:
+                self._pending = None          # fully back up: beating notes, not a kick
+            elif age >= self.KICK_CONFIRM_SECONDS:
+                self._pending = None
+                if dropped:
+                    self._last_kick = start
+                    self.levels["kick_seq"] += 1
+                    self.levels["kick_time"] = start
+            elif peak - deep >= self.KICK_DECAY:
+                self._pending = (start, peak, True)
+        if (self._pending is None and rms > 0.0015 and deep_rise >= threshold and deep_rise >= 1.2 * mid_rise
+                and deep >= self._deep_loud - self.KICK_LOUD_RANGE
+                and deep_sq >= self.KICK_DEEP_SHARE * sum_sq
+                and now - self._last_kick >= self.KICK_MIN_GAP):
+            self._pending = (now, deep, False)
+            self.levels["kick_cand_seq"] += 1     # instant (unconfirmed) kick: for low-latency flashes
+
+        if rms > 0.0015:
+            self.levels["rms"] = rms
+            self.levels["sub_808"] = math.sqrt(sub_sq / 256.0) * 3.1
+            self.levels["kick_punch"] = math.sqrt(punch_sq / 256.0) * 3.4
+            self.levels["mid_high"] = math.sqrt(high_sq / 256.0)
+            self.levels["synth_band"] = math.sqrt(synth_sq / 256.0)
+            self.levels["active"] = True
 
     def _analyse_spectrum(self, samples, prev_mags):
         mags = fft_magnitudes(samples)
@@ -174,6 +248,10 @@ class BeatTracker:
         self._raw_bpms = deque(maxlen=5)
         self._next_bpm_time = 0.0
         self._last_confident = 0.0
+        self._kick_seq_seen = 0
+        self._cand_seen = 0
+        self.kick_candidate = False
+        self.kicks_regular = False
         # Synth detection: sustained, steady energy in the synth band (leads, supersaws, pads).
         self.synth_level = 0.0      # 0..1
         self.synth = False          # with hysteresis
@@ -280,6 +358,39 @@ class BeatTracker:
             if now - self._synth_quiet_since >= 2.0:
                 self.synth = False
 
+    def regular_kicks(self, now, count=4, tolerance=0.15):
+        """True when the last `count` kick intervals are steady (a real kick pattern, e.g.
+        4-on-the-floor or half-time): each within 13% of the median, or of half/double it.
+        Piano chords and sung syllables don't land that evenly."""
+        kicks = [t for t in self.kick_timestamps if now - t <= 4.0]
+        if len(kicks) < count + 1:
+            return False
+        intervals = [b - a for a, b in zip(kicks[-count - 1:], kicks[-count:])]
+        base = sorted(intervals)[len(intervals) // 2]
+        same = [i for i in intervals if abs(i - base) <= 0.25 * base]
+        med = sum(same) / len(same)            # average of the main interval (timing jitter ~1-2 chunks)
+        if not 0.2 <= med <= 1.2:
+            return False
+        def fits(i):
+            return any(abs(i - med * f) <= tolerance * med * f for f in (0.5, 1.0, 2.0))
+        return all(fits(i) for i in intervals)
+
+    def kicks_on_grid(self, now, window=0.12, needed=0.7):
+        """True when most recent kicks land on the beat grid of the measured BPM (same phase),
+        so one stray piano/vocal hit in between doesn't break it. Random hits don't line up."""
+        if not self.bpm or self.bpm_confidence < 0.5:
+            return False
+        kicks = [t for t in self.kick_timestamps if now - t <= 5.0]
+        if len(kicks) < 6:
+            return False
+        period = 60.0 / self.bpm
+        phases = [(t % period) / period for t in kicks]
+        best = 0
+        for ref in phases:                      # densest phase cluster
+            hits = sum(1 for p in phases if min(abs(p - ref), 1 - abs(p - ref)) <= window)
+            best = max(best, hits)
+        return best >= needed * len(kicks)
+
     def rising_for(self, now):
         """Seconds the music has been getting louder (0 if it isn't)."""
         return 0.0 if self.rising_since is None else now - self.rising_since
@@ -298,15 +409,16 @@ class BeatTracker:
             self.ema_rms += (real_rms - self.ema_rms) * (0.04 if real_rms > self.ema_rms else 0.012)
             self.ema_punch += (real_punch - self.ema_punch) * (0.06 if real_punch > self.ema_punch else 0.018)
 
-        punch_rising = (real_punch - self.prev_punch) > max(0.012, self.ema_punch * 0.14)
-        punch_above_avg = real_punch >= max(0.035, self.ema_punch * 1.24)
-        not_pure_vocal = (real_punch / max(0.015, real_punch + real_mid_high * 0.75)) >= 0.36
-        is_punch_hit = active and punch_rising and punch_above_avg and not_pure_vocal
         self.prev_punch = real_punch
-
+        # Kicks come from the monitor's onset detector (runs on every 16 ms chunk, see process_chunk).
         self.kick_onset = False
-        if is_punch_hit and (not self.kick_timestamps or (now - self.kick_timestamps[-1]) >= 0.16):
-            self.kick_timestamps.append(now)
+        cand = lv.get("kick_cand_seq", 0)
+        self.kick_candidate = cand != self._cand_seen   # possible kick right now (confirmed ~0.17 s later)
+        self._cand_seen = cand
+        seq = lv.get("kick_seq", 0)
+        if seq != self._kick_seq_seen:
+            self._kick_seq_seen = seq
+            self.kick_timestamps.append(lv.get("kick_time", now))
             self.kick_onset = True
 
         valid_kicks = [t for t in self.kick_timestamps if (now - t) <= 2.2]
@@ -321,6 +433,7 @@ class BeatTracker:
 
         recent_kicks = sum(1 for t in valid_kicks if (now - t) <= 1.6)
         self.recent_kicks = recent_kicks
+        self.kicks_regular = self.regular_kicks(now) or self.kicks_on_grid(now)
         if active:
             # Same intensity formula as the Govee bridge, smoothed into 'activity'.
             rel_vol = min(1.0, max(0.0, (real_rms - self.ema_rms * 0.55) / max(0.04, self.ema_rms * 0.85)))

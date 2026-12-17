@@ -32,6 +32,8 @@ def parse_args():
     parser.add_argument("--opacity", type=float, default=1.0, help="global brightness of everything LedFx drives")
     parser.add_argument("--desk", default="", help="comma separated LedFx virtual ids to drive")
     parser.add_argument("--tv", default="", help="LedFx virtual id of the TV (empty = leave the TV alone)")
+    parser.add_argument("--philips", action="store_true",
+                        help="drive the Philips Ambilight via its color styles (kicks / hard parts)")
     return parser.parse_args()
 
 
@@ -75,6 +77,11 @@ def main():
         ledfx_request("PUT", "/config", {"global_brightness": max(0.05, min(1.0, args.opacity))})
     except LedFxError as exc:
         log.warning("Could not set opacity %.0f%%: %s", args.opacity * 100, exc)
+    ctx.tv_styles = None
+    if args.philips:
+        from philips_tv import AmbilightStyles, PhilipsTV
+        ctx.tv_styles = AmbilightStyles(PhilipsTV.from_settings(log, settings), log).start(
+            settings.getboolean("tv", "screen_off_if_tv_was_off", fallback=True))
     preset = create_preset(args.preset)
     log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f detect=%.2f opacity=%.2f desk=%s tv=%s",
              args.preset, args.color, args.bg, bg_hex, bg_brightness, args.speed, args.detect, args.opacity, desk, tv)
