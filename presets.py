@@ -22,6 +22,8 @@ from pathlib import Path
 
 from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
 import colorsys
+import heapq
+import threading
 import re
 
 MAX_GRADIENT_ROLL = 10.0  # LedFx schema maximum
@@ -1188,6 +1190,55 @@ class DynamicPreset(Preset):
                 ctx.push(vid, "blade_power_plus", {"flip": flip})
                 self.flip_state[vid] = flip
 
+    # Loudest parts (EXTREME + loudest scene / white-out): the keyboard + mouse STROBE white along
+    # with the TV: a white flash on the kick and one on the off-beat, each ~60 ms, black between.
+    # Done by switching the background brightness (no rebuild) from a small timer thread, so the
+    # flashes are on time and the frame loop never waits on LedFx.
+    STROBE_ON = 0.06
+
+    def strobe_heavy(self, ctx):
+        beats = getattr(ctx, "beats", None)
+        return (self.stage == self.STAGE_DROP and self.drums
+                and ((beats is not None and beats.scene == "max") or self.white > 0.2))
+
+    def desk_strobe(self, ctx, kick_onset, now):
+        if not kick_onset or not self.strobe_heavy(ctx):
+            return
+        targets = [vid for vid in ctx.desk_virtuals if self.role(ctx, vid) in ("keyboard", "mouse")]
+        if not targets:
+            return
+        beat = 0.468 / max(0.5, self.tempo_now)
+        t = time.monotonic()
+        moments = [t] + ([t + beat / 2] if beat >= 0.36 else [])   # kick + off-beat
+        for at in moments:
+            self.strobe_at(ctx, targets, at, 1.0)
+            self.strobe_at(ctx, targets, at + self.STROBE_ON, 0.0)
+
+    def strobe_at(self, ctx, targets, at, level):
+        if not hasattr(self, "_strobe_events"):
+            self._strobe_events, self._strobe_lock = [], threading.Condition()
+            threading.Thread(target=self._strobe_loop, args=(ctx,), daemon=True).start()
+        with self._strobe_lock:
+            self._strobe_seq = getattr(self, "_strobe_seq", 0) + 1
+            heapq.heappush(self._strobe_events, (at, self._strobe_seq, tuple(targets), level))
+            self._strobe_lock.notify()
+
+    def _strobe_loop(self, ctx):
+        while True:
+            with self._strobe_lock:
+                while not self._strobe_events or self._strobe_events[0][0] > time.monotonic():
+                    wait = (self._strobe_events[0][0] - time.monotonic()) if self._strobe_events else None
+                    self._strobe_lock.wait(wait)
+                at, _, targets, level = heapq.heappop(self._strobe_events)
+            if level > 0 and (time.monotonic() - at > 0.05 or self.stage != self.STAGE_DROP):
+                continue                        # late or the drop is over: skip the flash itself
+            off = round(self.WHITE_BACKGROUND * self.white, 2) if self.stage == self.STAGE_DROP else None
+            for vid in targets:
+                if level > 0:
+                    ctx.push(vid, "blade_power_plus", {"background_brightness": level})
+                elif off is not None:
+                    ctx.push(vid, "blade_power_plus", {"background_brightness": off})
+
     def retune_tempo(self, ctx, stage, tempo_mult):
         """Tempo-only change: update just the timing keys in place. No color keys,
         so LedFx keeps the running effect instead of rebuilding it (no flicker)."""
@@ -1229,6 +1280,7 @@ class DynamicPreset(Preset):
             tv_mode = "pulse"
         self.share_state(now)
         self.tv_frame(ctx, tv_mode, now, 0.468 / max(0.5, tempo_mult))
+        self.desk_strobe(ctx, kick_onset, now)
         pushed_stage, pushed_variant = self.pushed_layout
 
         if kick_onset:
