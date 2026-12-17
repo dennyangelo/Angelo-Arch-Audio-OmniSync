@@ -859,14 +859,27 @@ def ensure_openrgb_server():
         time.sleep(0.15)
     else:
         raise RuntimeError(f"OpenRGB did not start (port {OPENRGB_PORT}). See {log_file('openrgb')}")
-    time.sleep(0.5)
+    from rgb_repair import wait_for_devices
+    wait_for_devices(12)         # the port is open before the keyboard + mouse are detected
     return True
+
+
+def fix_swapped_desk_devices():
+    """OpenRGB can number the devices differently after a reboot; a running LedFx then sends the
+    mouse's few LEDs to the keyboard (only its top buttons light up). Checked on every start."""
+    from rgb_repair import repair, wrong_ids
+    try:
+        wrong = wrong_ids()
+        if wrong:
+            log.warning("LedFx had the wrong OpenRGB numbers %s: reconnecting", wrong)
+            say("   Keyboard / mouse were mixed up in LedFx: reconnecting them.")
+            repair(log, restart=False)
+    except Exception as exc:  # noqa: BLE001 - the lights start anyway ('angelo fix' is the fallback)
+        log.warning("OpenRGB number check failed: %s", exc)
 
 
 def sync_openrgb_device_ids():
     """OpenRGB numbers devices by detection order; write the live ids into the LedFx config."""
-    # newest index per device: after unplugging + replugging, OpenRGB appends the device again and
-    # the older entry with the same name is a dead handle (see rgb_repair.py)
     from rgb_repair import live_ids
     id_map = live_ids()
     if not id_map:
@@ -1148,6 +1161,8 @@ def _command_start(req, settings, wait_lights=False):
         keep_ledfx = False
     if not keep_ledfx:
         start_ledfx_fresh()  # boots in the background while we route audio
+    else:
+        fix_swapped_desk_devices()
 
     needs_bluetooth = req.device.type == "bluetooth" or (not req.noleds and not req.nogovee
                                                           and settings.getboolean("govee", "enabled"))

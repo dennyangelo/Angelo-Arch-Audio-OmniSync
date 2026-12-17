@@ -237,6 +237,8 @@ PipeWire null sink: LedFx_Bus  ──►  active output (any device from devices
 | `systemd/ledfx.service` | `systemd --user` unit for LedFx |
 | `autostart/OpenRGB.desktop` | Backup copy of the removed duplicate autostart entry |
 
+**Only the keyboard's top buttons light up?** OpenRGB can number the devices differently after a reboot, so the keyboard gets the mouse's few LEDs. Every `angelo` start now waits until OpenRGB has detected keyboard + mouse and corrects the numbers in LedFx by itself.
+
 ## Install on a fresh machine
 
 ```fish

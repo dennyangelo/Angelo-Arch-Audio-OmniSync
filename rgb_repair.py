@@ -72,6 +72,36 @@ def openrgb_service_active():
         return False
 
 
+def wait_for_devices(seconds, stable=1.0):
+    """The device list of a just started OpenRGB, once keyboard + mouse are in it and it stopped
+    changing. Its port opens seconds before its devices are detected: asking too early gives an
+    empty or half list (and so the wrong numbers). After `seconds`: whatever is listed."""
+    deadline = time.time() + seconds
+    listed, stable_since = [], time.time()
+    while time.time() < deadline:
+        time.sleep(0.5)
+        if not port_open():
+            continue
+        now_listed = openrgb_devices()
+        if now_listed != listed:
+            listed, stable_since = now_listed, time.time()
+            continue
+        names = " ".join(n.lower() for _i, n in listed)
+        if all(w in names for w in USB_WORDS) and time.time() - stable_since >= stable:
+            break
+    return listed
+
+
+def wrong_ids():
+    """{LedFx device: (its number in LedFx, the live OpenRGB number)} for every device LedFx sends
+    to the wrong place (e.g. keyboard and mouse swapped after a reboot)."""
+    ids = live_ids()
+    devices = ledfx_request("GET", "/devices", timeout=2).get("devices", {})
+    return {dev_id: (devices[dev_id]["config"].get("openrgb_id"), idx) for dev_id, idx in ids.items()
+            if devices.get(dev_id, {}).get("type") == "openrgb"
+            and devices[dev_id]["config"].get("openrgb_id") != idx}
+
+
 def restart_openrgb(log):
     """Fresh OpenRGB server = live handles for a replugged device. Waits until the device list is
     complete and stable (this OpenRGB lists every device twice; the first entry is the one used)."""
@@ -88,20 +118,7 @@ def restart_openrgb(log):
             subprocess.Popen(["openrgb", "--server", "--server-port", str(OPENRGB_PORT)],
                              stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                              start_new_session=True)
-    deadline = time.time() + 25
-    listed, stable_since = None, None
-    while time.time() < deadline:
-        time.sleep(0.7)
-        if not port_open():
-            continue
-        now_listed = openrgb_devices()
-        if now_listed != listed:
-            listed, stable_since = now_listed, time.time()
-            continue
-        names = " ".join(n.lower() for _i, n in listed)
-        if "keyboard" in names and "g502" in names and time.time() - stable_since >= 2.0:
-            break
-    ids = live_ids(listed or [])
+    ids = live_ids(wait_for_devices(25, 2.0))
     log.info("rgb repair: OpenRGB restarted, devices %s", ids)
     return ids
 
