@@ -146,6 +146,8 @@ description = Living room soundbar
 
 Everything you'd want to tweak is in [`config/angelo/settings.conf`](config/angelo/settings.conf). Edit, save, run `angelo` again; no reinstall needed.
 
+**Without editing files: `angelo settings`.** A guided menu (separate from a run, everything optional) for your default color + preset, the `--bg` glow color/brightness and the dark color without it, default speed / detect / opacity, audio devices (add one from a numbered list of your sound cards + paired Bluetooth devices, or remove one) and TV / Govee on/off. Comments in the file are kept. Direct: `angelo settings show`, `angelo settings <name> <value>`, e.g. `angelo settings bg.color white`, `angelo settings bg.brightness 25%`, `angelo settings govee off`.
+
 | Section | What |
 | --- | --- |
 | `[defaults]` | Color / preset used when you don't type one |

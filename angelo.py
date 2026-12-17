@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from angelo_common import (
-    CONFIG_DIR, DEVICES_FILE, ENGLISH_COLOR_NAMES, LOG_DIR, PALETTES, REPO_DIR, SETTINGS_FILE,
+    CONFIG_DIR, DEVICES_FILE, ENGLISH_COLOR_NAMES, rgb_to_hex, LOG_DIR, PALETTES, REPO_DIR, SETTINGS_FILE,
     LedFxError, SettingsError, _new_parser, ledfx_is_up, ledfx_request, load_settings,
     load_stock_effects, log_file, read_background, read_float, set_virtual_active,
     set_virtual_effect, setup_logging, split_list,
@@ -45,7 +45,7 @@ NOTV_WORDS = {"notv", "noambi", "noambilight"}
 LAST_START_FILE = Path.home() / ".cache" / "angelo" / "last_start.json"
 BG_WORDS = {"--bg", "bg", "-bg"}
 RESTART_WORDS = {"--restart", "restart"}
-COMMAND_WORDS = {"presets", "devices", "device", "status", "logs", "log", "tv", "ambi", "ambilight", "govee"}
+COMMAND_WORDS = {"settings", "setting", "instellingen", "config", "presets", "devices", "device", "status", "logs", "log", "tv", "ambi", "ambilight", "govee"}
 
 # Value options: name -> (aliases, min %, max %, what it does). Typed as  name:150%  name=150%
 # --name=1.5  or a bare number (1.5 = 150%).
@@ -219,6 +219,12 @@ OPTIONS
   opacity:60%    make ALL lights dimmer, nothing else changes (5% - 100%, default 100%)
   --restart      full LedFx restart (slower; use when something looks stuck)
 
+SETTINGS (saved, used by every next run)
+  angelo settings                        guided menu: default color/preset, --bg glow, speed/detect/opacity,
+                                         audio devices (add/remove), TV + Govee on/off
+  angelo settings show                   overview of everything
+  angelo settings <name> <value>         e.g. angelo settings bg.color white  /  bg.brightness 25%
+
 MORE
   angelo colors | presets | devices | status | tv | logs [name]
   angelo ambi on|off | govee on|off     one room light on/off, the rest keeps running
@@ -298,6 +304,7 @@ def command_wizard(devices, settings):
         raise UsageError("No audio devices configured yet.", "Add one first: angelo device scan")
     say("angelo: let's set up your sound + lights. Enter = keep the default, q = quit.")
     say("(Direct commands always keep working, e.g. 'angelo dynamic koptelefoon yellow'. 'angelo help' = all options.)")
+    say("(Defaults, --bg glow, audio devices, TV/Govee: 'angelo settings'.)")
     try:
         device = ask("1/8  Where should the sound go?",
                      [(d.name, d.summary()) for d in devices.values()], default=next(iter(devices)))
@@ -316,12 +323,17 @@ def command_wizard(devices, settings):
         bg = ask("5/8  Background glow so you can see your keys in the dark?",
                  [("no", "keys dark between the flashes"), ("bg", "soft glow (settings.conf [background])")],
                  default="no")
-        speed = ask_percent("speed", "6/8  How fast should the FX move?", 100,
+        fx_default = {
+            "speed": round(settings.getfloat("fx", "speed", fallback=1.0) * 100),
+            "detect": round(float(settings.get("fx", "detect", fallback="100").rstrip("% ") or 100)),
+            "opacity": round(float(settings.get("fx", "opacity", fallback="100").rstrip("% ") or 100)),
+        }
+        speed = ask_percent("speed", "6/8  How fast should the FX move?", fx_default["speed"],
                             ["25% = calm and slow, 100% = normal, 300% = wild"])
-        detect = ask_percent("detect", "7/8  How easily should the wild FX kick in? (dynamic)", 100,
+        detect = ask_percent("detect", "7/8  How easily should the wild FX kick in? (dynamic)", fx_default["detect"],
                              ["100% = normal", "200% = much sooner (EXTREME at a lower tempo, fewer kicks needed)",
                               "50% = only on really hard parts"])
-        opacity = ask_percent("opacity", "8/8  How bright overall?", 100,
+        opacity = ask_percent("opacity", "8/8  How bright overall?", fx_default["opacity"],
                               ["100% = full, 50% = everything half as bright (nothing else changes)"])
     except WizardQuit:
         say("\nStopped, nothing changed.")
@@ -334,7 +346,7 @@ def command_wizard(devices, settings):
     if bg == "bg":
         words.append("--bg")
     for name, value in (("speed", speed), ("detect", detect), ("opacity", opacity)):
-        if value != "100%":
+        if value != f"{fx_default[name]}%":            # only what differs from your settings
             words.append(f"{name}:{value}")
     say(f"\nNext time you can type this directly:\n   angelo {' '.join(words)}\n")
     return command_start(parse_start_args(words, devices, settings), settings)
@@ -1130,6 +1142,247 @@ def command_device(words, devices):
 
 
 # ---------------------------------------------------------------------------
+# angelo settings: change the optional settings with a guide (separate from a run)
+# ---------------------------------------------------------------------------
+YES_NO = [("yes", "on"), ("no", "off")]
+
+
+def color_to_hex(value):
+    """'#808080', '808080' or a color name (English/Dutch) -> '#rrggbb'."""
+    v = value.strip().lower()
+    if re.fullmatch(r"#?[0-9a-f]{6}", v):
+        return "#" + v.lstrip("#")
+    basic = {"white": "#ffffff", "wit": "#ffffff", "grey": "#808080", "gray": "#808080", "grijs": "#808080",
+             "black": "#000000", "zwart": "#000000", "off": "#000000", "uit": "#000000"}
+    if v in basic:
+        return basic[v]
+    if v in PALETTES:
+        return rgb_to_hex(PALETTES[v][1])
+    guess = suggest(v, set(PALETTES) | set(basic))
+    raise UsageError(f"'{value}' is not a color.", "Use a name (e.g. white, red, cyan) or a hex color like #808080"
+                     + (f". Did you mean '{guess}'?" if guess else "."))
+
+
+def percent_value(value, lo, hi):
+    """'40%', '40' or '0.4' -> 0.40 (fraction), checked against lo..hi percent."""
+    v = value.strip().rstrip("%")
+    try:
+        number = float(v)
+    except ValueError:
+        raise UsageError(f"'{value}' is not a percentage.", f"Type a number between {lo}% and {hi}%, e.g. {hi // 2}%") from None
+    pct = number * 100 if ("%" not in value and number <= 4 and "." in v) else number
+    if not lo <= pct <= hi:
+        raise UsageError(f"{pct:g}% is out of range.", f"Use {lo}% - {hi}%.")
+    return pct
+
+
+def yes_no(value):
+    v = value.strip().lower()
+    if v in ("yes", "y", "on", "true", "1", "ja", "aan"):
+        return "yes"
+    if v in ("no", "n", "off", "false", "0", "nee", "uit"):
+        return "no"
+    raise UsageError(f"'{value}' is not yes/no.", "Type yes or no (on/off works too).")
+
+
+def check_choice(options):
+    def check(value):
+        v = value.strip().lower()
+        v = next((en for en, nl in ENGLISH_COLOR_NAMES.items() if v == nl), v)
+        if v not in options:
+            guess = suggest(v, options)
+            raise UsageError(f"'{value}' is not an option.", (f"Did you mean '{guess}'? " if guess else "")
+                             + f"Options: {', '.join(sorted(options))}")
+        return v
+    return check
+
+
+# key -> (section, ini key, explanation, parse(text) -> stored text, show(stored) -> text)
+SETTING_DEFS = {
+    "color": ("defaults", "color", "your color when you don't type one",
+              check_choice(set(ENGLISH_COLOR_NAMES)), str),
+    "preset": ("defaults", "preset", "light show when you don't type one",
+               check_choice(set(PRESETS)), str),
+    "bg.color": ("background", "color", "--bg: the soft glow color behind the keys", color_to_hex, str),
+    "bg.brightness": ("background", "brightness", "--bg: how bright that glow is",
+                      lambda v: f"{percent_value(v, 0, 100) / 100:.2f}", lambda s: f"{float(s) * 100:g}%"),
+    "dark.color": ("background", "off_color", "without --bg: the keyboard color in the quiet parts", color_to_hex, str),
+    "dark.brightness": ("background", "off_brightness", "without --bg: its brightness (0% = fully dark)",
+                        lambda v: f"{percent_value(v, 0, 100) / 100:.2f}", lambda s: f"{float(s) * 100:g}%"),
+    "bg.devices": ("background", "devices", "which lights get the glow (keyboard, mouse, g502, ambilight)",
+                   lambda v: ", ".join(split_list(v)) or "keyboard", str),
+    "speed": ("fx", "speed", "default FX speed (25% calm ... 300% wild)",
+              lambda v: f"{percent_value(v, 25, 300) / 100:g}", lambda s: f"{float(s) * 100:g}%"),
+    "detect": ("fx", "detect", "default: how easily the wild FX kick in (dynamic)",
+               lambda v: f"{percent_value(v, 25, 400):g}%", str),
+    "opacity": ("fx", "opacity", "default overall brightness of all lights",
+                lambda v: f"{percent_value(v, 5, 100):g}%", str),
+    "tv": ("tv", "enabled", "use the Philips Ambilight TV", yes_no, str),
+    "tv.screen_off": ("tv", "screen_off_if_tv_was_off", "TV was off -> only the Ambilight, screen stays off",
+                      yes_no, str),
+    "tv.ips": ("tv", "ips", "TV IP address(es), comma separated", lambda v: ", ".join(split_list(v)), str),
+    "govee": ("govee", "enabled", "use the Govee LED strip", yes_no, str),
+    "govee.mac": ("govee", "mac", "Bluetooth MAC of the Govee strip",
+                  lambda v: v.strip().upper() if MAC_PATTERN.match(v.strip())
+                  else (_ for _ in ()).throw(UsageError(f"'{v}' is not a MAC.", "Like AA:BB:CC:DD:EE:FF")), str),
+}
+
+
+def write_setting(section, key, value):
+    """Change one 'key = value' in settings.conf, keeping every comment and the layout."""
+    lines = SETTINGS_FILE.read_text(encoding="utf-8").splitlines(keepends=True) if SETTINGS_FILE.exists() else []
+    current, header_at, done = None, None, False
+    for i, line in enumerate(lines):
+        header = re.match(r"^\s*\[([^\]]+)\]", line)
+        if header:
+            current = header.group(1).strip().lower()
+            if current == section:
+                header_at = i
+            continue
+        if current == section and re.match(rf"^\s*{re.escape(key)}\s*[=:]", line):
+            lines[i] = f"{key} = {value}\n"
+            done = True
+            break
+    if not done:
+        if header_at is None:
+            lines += ["\n" if lines and lines[-1].strip() else "", f"[{section}]\n"]
+            header_at = len(lines) - 1
+        lines.insert(header_at + 1, f"{key} = {value}\n")
+    SETTINGS_FILE.write_text("".join(lines), encoding="utf-8")
+
+
+def settings_overview(settings, devices):
+    say(f"angelo settings ({SETTINGS_FILE}):")
+    for name, (section, key, explain, _parse, show) in SETTING_DEFS.items():
+        raw = settings.get(section, key, fallback="")
+        try:
+            shown = show(raw)
+        except ValueError:
+            shown = raw
+        say(f"  {name:<16} {shown:<22} {explain}")
+    say("\nAudio devices (angelo <name>): " + ", ".join(devices))
+    say("\nChange one:  angelo settings <name> <value>    e.g. angelo settings bg.color white"
+        "\n             angelo settings bg.brightness 25%   /   angelo settings govee off"
+        "\nGuided:      angelo settings   (in a terminal)")
+
+
+def set_one(settings, name, value):
+    if name not in SETTING_DEFS:
+        guess = suggest(name, SETTING_DEFS)
+        raise UsageError(f"No setting called '{name}'.", (f"Did you mean '{guess}'? " if guess else "")
+                         + f"Settings: {', '.join(SETTING_DEFS)}")
+    section, key, _explain, parse, show = SETTING_DEFS[name]
+    stored = parse(value)
+    write_setting(section, key, stored)
+    settings.set(section, key, stored)
+    say(f"  saved: {name} = {show(stored)}   (used from the next 'angelo' start)")
+
+
+def settings_add_device(devices):
+    """Pick a sound card or paired Bluetooth device from a numbered list, give it a name."""
+    taken = {d.mac for d in devices.values() if d.mac} | {d.match for d in devices.values() if d.match}
+    options = []
+    for sink in sink_names():
+        if sink == BUS_SINK or sink.startswith("bluez_output"):
+            continue
+        short = re.sub(r"^alsa_output\.(pci-0000_)?", "", sink)
+        if not any(t and t in sink for t in taken):
+            options.append((short, f"sound card: {sink}"))
+    for mac, name in paired_bluetooth_devices():
+        if mac not in taken:
+            options.append((mac, f"Bluetooth: {name}"))
+    if not options:
+        say("   Nothing new found. Bluetooth: pair it first (bluetoothctl pair/trust <MAC>), then try again.")
+        return
+    target = ask("Which output do you want to add?", options, default=None)
+    while True:
+        name = ask("Name to type for it (e.g. soundbar, speakers):").strip().lower()
+        try:
+            command_device_add([name, target], devices)
+            devices.clear()
+            devices.update(load_devices())
+            return
+        except UsageError as exc:
+            say(f"   {exc}  {exc.hint}")
+
+
+def command_settings(words, settings, devices):
+    if words and words[0].lower() in ("show", "list", "ls"):
+        words = []
+    if len(words) >= 2:
+        set_one(settings, words[0].lower(), " ".join(words[1:]))
+        return 0
+    if words:
+        name = words[0].lower()
+        if name in SETTING_DEFS:
+            section, key, explain, _parse, show = SETTING_DEFS[name]
+            say(f"{name} = {show(settings.get(section, key, fallback=''))}   ({explain})\n"
+                f"Change: angelo settings {name} <value>")
+            return 0
+        set_one(settings, name, "")      # -> 'no setting called ...' with suggestions
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        settings_overview(settings, devices)
+        return 0
+
+    groups = [
+        ("defaults", "your default color + preset", ["color", "preset"]),
+        ("background", "the glow behind the keys (--bg) and the dark color without it",
+         ["bg.color", "bg.brightness", "dark.color", "dark.brightness", "bg.devices"]),
+        ("fx", "default speed, detection and overall brightness", ["speed", "detect", "opacity"]),
+        ("devices", "audio outputs: add or remove (speakers, headphones, sound cards)", []),
+        ("tv", "Philips Ambilight TV", ["tv", "tv.screen_off", "tv.ips"]),
+        ("govee", "Govee LED strip", ["govee", "govee.mac"]),
+    ]
+    say("angelo settings: optional, saved for every next run. Enter = keep, q = done.")
+    try:
+        while True:
+            group = ask("What do you want to change?",
+                        [(g, label) for g, label, _keys in groups] + [("done", "save + quit")], default="done")
+            if group == "done":
+                break
+            if group == "devices":
+                action = ask("Audio devices: " + ", ".join(devices),
+                             [("add", "add a speaker / headphones / sound card"),
+                              ("remove", "remove one"), ("back", "back")], default="back")
+                if action == "add":
+                    settings_add_device(devices)
+                elif action == "remove" and devices:
+                    name = ask("Which one?", [(d.name, d.summary()) for d in devices.values()] + [("back", "keep all")],
+                               default="back")
+                    if name != "back":
+                        command_device_remove([name], devices)
+                        devices.pop(name, None)
+                continue
+            keys = next(k for g, _label, k in groups if g == group)
+            for name in keys:
+                section, key, explain, parse, show = SETTING_DEFS[name]
+                now_shown = show(settings.get(section, key, fallback=""))
+                choices = None
+                if parse is yes_no:
+                    choices = YES_NO
+                elif name == "preset":
+                    choices = [(p.name, p.description) for p in PRESETS.values()]
+                elif name == "color":
+                    choices = [(en, nl) for en, nl in ENGLISH_COLOR_NAMES.items()]
+                explain_lines = [explain]
+                if name.endswith("color") and name != "color":
+                    explain_lines.append("a color name (white, red, cyan ...) or hex like #808080")
+                while True:
+                    answer = ask(f"{name}", choices, default=now_shown, explain=explain_lines)
+                    if answer == now_shown:
+                        break
+                    try:
+                        set_one(settings, name, answer)
+                        break
+                    except UsageError as exc:
+                        say(f"   {exc}  {exc.hint}")
+    except WizardQuit:
+        pass
+    say("\nDone. Overview anytime: angelo settings show")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 def main(argv):
     settings = load_settings()
     devices = load_devices()
@@ -1151,6 +1404,8 @@ def main(argv):
         return command_device(["list"], devices)
     if first == "device":
         return command_device(words[1:], devices)
+    if first in ("settings", "setting", "instellingen", "config"):
+        return command_settings(words[1:], settings, devices)
     if first == "status":
         return command_status(settings)
     if first in ("logs", "log"):
