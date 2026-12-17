@@ -225,9 +225,10 @@ class Preset:
         if mode == "kicks":                                  # groove: your color + white, kick by kick
             if flashing:
                 whiter = 0.55 if st["index"] % 2 else 0.15  # every other kick (almost) white
-                tv.set(hue, sat * whiter, 255 * dim)
+                # colorDelta: the TV spreads the color over its LEDs/time -> not one flat color
+                tv.set(hue, sat * whiter, 255 * dim, delta=(8, 90, 30), speed=200)
             else:
-                tv.set(hue, sat, (50 + 60 * st["level"]) * dim)   # back down hard: a real blink
+                tv.set(hue, sat, (50 + 60 * st["level"]) * dim, delta=(6, 60, 40), speed=120)
             return
         # flash (EXTREME), like the Govee strip: every kick a hard flash in the next rainbow color
         # (your color mixed in on every other kick), then straight back down to a dim glow of your
@@ -240,13 +241,14 @@ class Preset:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
             st["fall_at"] = now + tv.LATENCY + self.TV_FLASH_SECONDS
-            tv.set(f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white), 255 * dim)
+            # wide hue spread on the flash = the closest this TV gets to a rainbow gradient
+            tv.set(f_hue * 255, f_sat * 255 * (1.0 - 0.3 * white), 255 * dim, delta=(45, 40, 20), speed=255)
         elif st.get("fall_at") and now >= st["fall_at"]:
             st["fall_at"] = None
             if white > 0.2:
                 tv.set(hue, sat * (1.0 - 0.9 * white), (120 + 100 * white) * dim)   # into white
             else:
-                tv.set(hue, sat, (40 + 50 * st["level"]) * dim)               # dim glow between kicks
+                tv.set(hue, sat, (40 + 50 * st["level"]) * dim, delta=(10, 40, 30), speed=150)  # dim glow
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +435,7 @@ class DynamicPreset(Preset):
         extreme_energy = max(0.45, min(0.9, 0.75 - 0.12 * (d - 1.0)))
         return {
             "extreme_energy": extreme_energy,          # how loud (vs this song's loud parts) for rainbow
-            "extreme_exit_energy": extreme_energy - 0.17,
+            "extreme_exit_energy": extreme_energy - 0.08,   # a bit softer -> back to your color + white
             "leave_calm_activity": min(0.95, self.LEAVE_CALM_ACTIVITY / d),
             "drums_hold": 2.0 * d,     # one missed / irregular kick doesn't drop the beat
             "calm_seconds": self.SECONDS_WITHOUT_KICKS_FOR_CALM * d,
@@ -663,7 +665,7 @@ class DynamicPreset(Preset):
         return "#000000", 0.0
 
     @staticmethod
-    def whiten(gradient, amount):
+    def whiten(gradient, amount, tint=(255, 255, 255)):
         """Blend the color stops of a gradient towards white, key by key: the stops at the center of
         the bar (where the mirrored kick starts) go white first, the edges follow as `amount` (0..1)
         grows. Every other stop keeps most of its color, so the rolling trippy colors keep moving
@@ -679,7 +681,7 @@ class DynamicPreset(Preset):
                 local *= 0.3                                    # color stripe rolling through the white
             index[0] += 1
             r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
-            r, g, b = (round(c + (255 - c) * local) for c in (r, g, b))
+            r, g, b = (round(c + (t - c) * local) for c, t in zip((r, g, b), tint))
             return f"#{r:02x}{g:02x}{b:02x} {match.group(2)}%"
         return re.sub(r"#([0-9a-fA-F]{6}) ([0-9.]+)%", mix, gradient)
 
@@ -705,7 +707,7 @@ class DynamicPreset(Preset):
         mirror, flip = self.EXTREME_MOVES[self.movement_variant % 4]
         cfg = dict(common)
         cfg.update({
-            "gradient": self.whiten(self.extreme_gradient(ctx), self.white),
+            "gradient": self.whiten(self.extreme_gradient(ctx), self.white, self.white_tint(ctx)),
             "gradient_roll": self.rainbow_roll(ctx),
             "background_color": "#ffffff",       # brightness 0 = black; rises to a white glow at max
             "background_brightness": round(self.WHITE_BACKGROUND * self.white, 2),
@@ -727,6 +729,13 @@ class DynamicPreset(Preset):
         """In the white-out the bar needs a real kick to fill the keyboard: a long, distorted
         hardstyle bass below 100 Hz doesn't keep it full (= a static white keyboard)."""
         return round(1.0 - 0.3 * min(1.0, self.white / 0.85), 2)
+
+    def white_tint(self, ctx):
+        """Into the white-out: pure white. Coming back out: through a warm white of YOUR color,
+        so your color returns first before the rainbow."""
+        if self.white_target > 0:
+            return (255, 255, 255)
+        return tuple(round(255 * 0.4 + c * 0.6) for c in ctx.palette[1])
 
     def kick_white_gradient(self, ctx):
         """Logo/top LEDs + mouse in EXTREME: white where the kick bar starts, through your color into
@@ -750,7 +759,7 @@ class DynamicPreset(Preset):
         (< 100 Hz) only, mirrored so a kick fills all LEDs, short so every kick stands apart."""
         cfg = dict(common)
         cfg.update({
-            "gradient": self.whiten(self.kick_white_gradient(ctx), self.white) if drop else self.gradient(ctx),
+            "gradient": self.whiten(self.kick_white_gradient(ctx), self.white, self.white_tint(ctx)) if drop else self.gradient(ctx),
             "frequency_range": "Beat",
             "multiplier": self.gate_level(),
             "mirror": True,
@@ -828,8 +837,8 @@ class DynamicPreset(Preset):
     def gate_for(self, role):
         return round(self.gate_level() * (self.MOUSE_GAIN if role == "mouse" else 1.0), 2)
 
-    def desk_effect(self, ctx, vid, stage, tempo_mult):
-        role = self.role(ctx, vid)
+    def desk_effect(self, ctx, vid, stage, tempo_mult, role=None):
+        role = role or self.role(ctx, vid)
         bg_hex, bg_bright = self.background(ctx, vid, role)
         common = {
             "gradient": self.gradient(ctx),
@@ -844,8 +853,14 @@ class DynamicPreset(Preset):
 
         if stage == self.STAGE_CALM:
             return self.calm_effect(ctx, vid, role, common)
-        if role == "mouse":
-            return self.mouse_scroll(ctx, stage, tempo_mult)
+        if role == "mouse" and stage != self.STAGE_CALM:
+            # The mouse does EXACTLY the keyboard's kick effect (same band, gradient, decay, so the
+            # same kicks at the same moment), but not mirrored: the flash runs left -> right over
+            # its 8 LEDs and fades out (opacity) the same way.
+            effect_type, cfg = self.desk_effect(ctx, vid, stage, tempo_mult, role="keyboard")
+            cfg.update({"mirror": False, "flip": False, "blur": 1.0,
+                        "multiplier": min(1.0, round(cfg.get("multiplier", 0.8) * 1.15, 2))})
+            return effect_type, cfg
         if stage == self.STAGE_PULSE:
             return self.pulse_effect(ctx, vid, role, common, tempo_mult)
 
@@ -1015,11 +1030,9 @@ class DynamicPreset(Preset):
                 self.white = 0.0
             for vid in self.driven_virtuals(ctx):
                 role = self.role(ctx, vid)
-                if role == "mouse":
-                    continue                     # scroll effect: no gradient
                 base = self.kick_white_gradient(ctx) if role == "logo" else self.extreme_gradient(ctx)
-                patch = {"gradient": self.whiten(base, self.white)}
-                if role in ("keyboard", "tv"):
+                patch = {"gradient": self.whiten(base, self.white, self.white_tint(ctx))}
+                if role in ("keyboard", "tv", "mouse"):
                     patch["decay"] = self.extreme_decay(ctx)
                     patch["multiplier"] = self.extreme_multiplier()
                 if role in ("keyboard", "tv"):
@@ -1037,8 +1050,7 @@ class DynamicPreset(Preset):
                 role = self.role(ctx, vid)
                 if role == "logo":
                     ctx.push(vid, "blade_power_plus", {"multiplier": self.gate_for(role)})
-                elif role == "mouse":
-                    ctx.push(vid, "scroll_plus", {"threshold": self.mouse_threshold(self.stage)})
+
             self.gate_pushed = gate
         if kick_onset and self.drums:
             # flip once this flash has faded, so the NEXT kick comes from the other side

@@ -481,14 +481,20 @@ class BeatTracker:
         """(phase time, period) of the kick grid: the measured BPM, aligned to where the recent
         kicks actually landed. None without a confident tempo and a regular kick pattern.
         Used to fire flashes slightly BEFORE the next kick, so slow devices (the TV) land on it."""
-        if not self.bpm or self.bpm_confidence < 0.5 or not self.kicks_regular:
+        if not self.kicks_regular:
             return None
-        period = 60.0 / self.bpm
         kicks = [t for t in self.kick_timestamps if now - t <= 4.0]
-        if len(kicks) < 3:
+        if len(kicks) < 4:
+            return None
+        # The period of the KICKS themselves (the BPM estimate can be off by an octave or drift;
+        # the grid must land on the kicks, not on the estimate).
+        period = self.kick_period()
+        if not period or not 0.25 <= period <= 1.2:
             return None
         x = sum(math.cos(2 * math.pi * (t % period) / period) for t in kicks)
         y = sum(math.sin(2 * math.pi * (t % period) / period) for t in kicks)
+        if math.hypot(x, y) / len(kicks) < 0.8:
+            return None             # kicks don't line up well -> no prediction, follow live kicks
         phase = (math.atan2(y, x) / (2 * math.pi)) % 1.0 * period
         return phase, period
 
