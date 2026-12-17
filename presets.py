@@ -260,24 +260,27 @@ class Preset:
         white = min(1.0, getattr(self, "white", 0.0) / 0.85)
         # heavy part (loudest scene / white-out): STROBE: color flash -> black -> white flash
         heavy = mode == "flash" and (getattr(beats, "scene", "") == "max" or white > 0.2)
+        strobe = mode == "flash"          # every drop strobes; 'heavy' makes the off-beat flash white
         grid = beats.beat_grid(now) if hasattr(beats, "beat_grid") else None
         beat_len = grid[1] if grid else beat_seconds
 
-        if fire and heavy:
+        if fire and strobe:
             st["index"] += 1
             r_, g_, b_ = self.TV_RAINBOW[st["index"] % len(self.TV_RAINBOW)]
             if st["index"] % 2:
                 r_, g_, b_ = (round(c * 0.65 + m * 0.35) for c, m in zip((r_, g_, b_), ctx.palette[1]))
             f_hue, f_sat, _ = colorsys.rgb_to_hsv(r_ / 255, g_ / 255, b_ / 255)
             send(f_hue * 255, f_sat * 255 * (1.0 - 0.5 * white), 255 * dim, delta=(30, 40, 0), speed=255)
-            # black after ~0.11 s; a white flash on the off-beat if the beat leaves room
-            # (3 changes per beat: <= ~8/s up to ~155 BPM)
+            # black after ~0.11 s, then a flash on the off-beat if the beat leaves room
+            # (3 changes per beat: <= ~8/s up to ~155 BPM): white on the heaviest parts, else your
+            # color (light) -> on/off strobing on AND between the kicks
             st["strobe"] = [(now + 0.11, (hue, sat, 0))]
             if beat_len >= 0.36:
-                st["strobe"].append((now + beat_len / 2, (hue, 0, 255 * dim)))
+                off = (hue, 0, 255 * dim) if heavy else (hue + sway, sat * 0.6, 200 * dim)
+                st["strobe"].append((now + beat_len / 2, off))
             st["kick_t"], st["kick_level"] = now, 255
             return
-        if heavy:
+        if strobe:
             if st.get("strobe") and now >= st["strobe"][0][0]:
                 _t, (h_, s_, b_) = st["strobe"].pop(0)
                 send(h_, s_, b_)
@@ -305,7 +308,7 @@ class Preset:
             return
 
         # between kicks: decay from the flash towards the bass glow (exponential, ~0.15 s)
-        glow_lo, glow_hi = {"flash": (25, 150), "kicks": (35, 150), "pulse": (60, 120)}[mode]
+        glow_lo, glow_hi = {"flash": (25, 150), "kicks": (25, 175), "pulse": (45, 150)}[mode]
         glow = glow_lo + (glow_hi - glow_lo) * st["bass"]
         since = now - st.get("kick_t", -10.0)
         level = max(glow, st.get("kick_level", 0) * math.exp(-since / 0.22))   # 2-3 soft steps down
@@ -314,7 +317,7 @@ class Preset:
         last = st.get("last_bri", 0)
         gliding = bool(st.get("ease"))
         if now - st.get("last_sent", 0.0) < (0.2 if gliding else 0.12) or \
-                (not gliding and abs(level - last) < (25 if since < 1.0 else 15)):
+                (not gliding and abs(level - last) < (20 if since < 1.0 else 12)):
             return                                           # small change / keep the TV's rate
         st["last_bri"] = level
         if level > glow + 15 and st.get("flash_color"):
@@ -1176,6 +1179,8 @@ class DynamicPreset(Preset):
         shown = self.stage
         tv_mode = {self.STAGE_DROP: "flash", self.STAGE_GROOVE: "kicks", self.STAGE_BUILD: "kicks",
                    self.STAGE_PULSE: "pulse", self.STAGE_SYNTH: "synth"}.get(shown, "idle")
+        if self.extreme or getattr(self, "drop_hit", False):
+            tv_mode = "flash"         # the drop is detected: the TV strobes right away (no stage hold)
         if quiet and tv_mode == "kicks":
             tv_mode = "pulse"
         self.share_state(now)
