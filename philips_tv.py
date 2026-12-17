@@ -67,7 +67,7 @@ class PhilipsTV:
             self.log.debug("GET %s failed: %s", path, exc)
             return {}
 
-    def post(self, path, payload, timeout=1.0):
+    def post(self, path, payload, timeout=1.0, quiet=False):
         if not self.ip:
             return False
         req = urllib.request.Request(
@@ -79,7 +79,8 @@ class PhilipsTV:
                 resp.read()
                 return 200 <= resp.status < 300
         except (urllib.error.URLError, OSError) as exc:
-            self.log.warning("POST %s %s failed: %s", path, payload, exc)
+            if not quiet:
+                self.log.warning("POST %s failed: %s", path, exc)
             return False
 
     # --- state ---------------------------------------------------------
@@ -124,27 +125,33 @@ class PhilipsTV:
 
 
 # ---------------------------------------------------------------------------
-# Music on the Ambilight via its own color styles
+# Music on the Ambilight: any color via the expert 'MANUAL_HUE' configuration
 # ---------------------------------------------------------------------------
-# This TV (55PUS6262) refuses manual/expert Ambilight over the API and ignores custom Lounge colors,
-# but it switches between its built-in 'Follow color' styles in ~0.1 s. So the music drives those:
-# a home style that fits your color (the TV animates it slowly by itself), a white flash on kicks,
-# and fast red/green/blue/white flashing on the hard parts.
-STYLE_RED, STYLE_GREEN, STYLE_BLUE, STYLE_WHITE = "HOT_LAVA", "FRESH_NATURE", "DEEP_WATER", "ISF"
-FLASH_CYCLE = [STYLE_RED, STYLE_GREEN, STYLE_BLUE, STYLE_WHITE]
-HOME_STYLE = {
-    "rood": STYLE_RED, "red": STYLE_RED, "oranje": STYLE_RED, "orange": STYLE_RED, "roze": STYLE_RED, "pink": STYLE_RED,
-    "geel": STYLE_RED, "yellow": STYLE_RED,           # warm: closest to yellow; the kick flash is the white
-    "groen": STYLE_GREEN, "green": STYLE_GREEN, "cyaan": STYLE_GREEN, "cyan": STYLE_GREEN,
-    "blauw": STYLE_BLUE, "blue": STYLE_BLUE, "paars": STYLE_BLUE, "purple": STYLE_BLUE,
-}
+# This TV (55PUS6262) refuses ambilight/mode manual and ignores ambilight/cached, but it accepts
+# currentconfiguration {isExpert: true, algorithm: MANUAL_HUE, colorSettings: {...}}: one color
+# (hue/saturation/brightness 0-255) over the whole Ambilight, with an optional slow built-in
+# animation (colorDelta + speed). A change shows up within ~10-100 ms.
+FALLBACK_STYLE = {"styleName": "FOLLOW_VIDEO", "isExpert": False, "menuSetting": "STANDARD"}
 
 
-class AmbilightStyles:
-    """Non-blocking: set() just records the wanted style; a worker thread sends it to the TV
-    (latest wins, at most ~11 changes/s), so the light loop never waits for the network."""
+def hue_config(hue, saturation, brightness, delta=(0, 0, 0), speed=255):
+    return {
+        "styleName": "FOLLOW_COLOR", "isExpert": True, "algorithm": "MANUAL_HUE",
+        "colorSettings": {
+            "color": {"hue": int(hue) % 256, "saturation": max(0, min(255, int(saturation))),
+                      "brightness": max(0, min(255, int(brightness)))},
+            "colorDelta": {"hue": int(delta[0]), "saturation": int(delta[1]), "brightness": int(delta[2])},
+            "speed": max(0, min(255, int(speed))),
+        },
+    }
 
-    MIN_INTERVAL = 0.09
+
+class AmbilightColor:
+    """Non-blocking Ambilight color: set() records the wanted config, a worker thread sends the
+    latest one (one fresh connection per request: the TV drops keep-alive), max ~25 changes/s."""
+
+    MIN_INTERVAL = 0.1      # the TV's web server chokes above ~8 requests/s
+    LATENCY = 0.09          # s from 'send' to visible light; flashes are sent this much early
 
     def __init__(self, tv, log):
         self.tv = tv
@@ -152,43 +159,63 @@ class AmbilightStyles:
         self.wanted = None
         self.sent = None
         self.ready = False
+        self.failures = 0
+        self._stats = []
         self._wake = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
     def start(self, screen_off_if_tv_was_off):
         """Power rule + remember the TV's own style (restored by 'philips_tv.py restore')."""
         def prepare():
-            if not prepare_tv_for_ambilight(self.tv, screen_off_if_tv_was_off, self.log):
+            for _attempt in range(15):          # TV busy / just waking up: keep trying ~30 s
+                if prepare_tv_for_ambilight(self.tv, screen_off_if_tv_was_off, self.log):
+                    break
+                time.sleep(2.0)
+            else:
+                self.log.error("TV never became reachable; Ambilight stays as it is")
                 return
             state = load_tv_state() or {}
             if "style" not in state:
                 style = self.tv.get("ambilight/currentconfiguration")
-                if style.get("styleName"):
+                if style.get("styleName") and not style.get("isExpert") and style.get("menuSetting") != "PTA_LOUNGE":
                     state["style"] = {k: style[k] for k in ("styleName", "isExpert", "menuSetting") if k in style}
                     save_tv_state(state)
             self.tv.set_ambilight_mode("internal")
             self.ready = True
             self._wake.set()
-            self.log.info("Ambilight follows the music via its color styles (TV's own style saved: %s)",
-                          state.get("style"))
+            self.log.info("Ambilight follows the music in your colors (TV's own style saved: %s)", state.get("style"))
         threading.Thread(target=prepare, daemon=True).start()
         return self
 
-    def set(self, menu_setting):
-        if menu_setting != self.wanted:
-            self.wanted = menu_setting
+    def set(self, hue, saturation, brightness, delta=(0, 0, 0), speed=255):
+        key = (int(hue) % 256, int(saturation), int(brightness), tuple(int(d) for d in delta), int(speed))
+        if key != self.wanted:
+            self.wanted = key
             self._wake.set()
 
     def _run(self):
         while True:
             self._wake.wait()
             self._wake.clear()
-            if not self.ready or self.wanted == self.sent or self.wanted is None:
-                continue
             want = self.wanted
-            if self.tv.post("ambilight/currentconfiguration",
-                            {"styleName": "FOLLOW_COLOR", "isExpert": False, "menuSetting": want}, timeout=0.5):
-                self.sent = want
+            if not self.ready or want is None or want == self.sent:
+                continue
+            hue, sat, bri, delta, speed = want
+            started = time.monotonic()
+            ok = self.tv.post("ambilight/currentconfiguration", hue_config(hue, sat, bri, delta, speed),
+                              timeout=0.6, quiet=True)
+            self._stats.append((time.monotonic() - started, ok))
+            if len(self._stats) >= 100:
+                took = sorted(t for t, _ in self._stats)
+                self.log.info("TV: last 100 color changes: median %.0f ms, slowest %.0f ms, %d failed",
+                              took[50] * 1000, took[-1] * 1000, sum(1 for _, k in self._stats if not k))
+                self._stats = []
+            if ok:
+                self.sent, self.failures = want, 0
+            else:
+                self.failures += 1
+                if self.failures in (1, 50):
+                    self.log.warning("TV did not take an Ambilight color (%d in a row)", self.failures)
             time.sleep(self.MIN_INTERVAL)
             if self.wanted != self.sent:
                 self._wake.set()
@@ -213,8 +240,16 @@ def prepare_tv_for_ambilight(tv, screen_off_if_tv_was_off, log):
     """Make sure Ambilight can receive colors, respecting the power rule.
     Returns True when the TV is reachable afterwards."""
     previous = load_tv_state()
-    reachable = tv.find_ip() is not None
+    reachable = False
+    for _ in range(3):              # a busy TV can miss one ping: don't mistake that for 'off'
+        reachable = tv.find_ip() is not None
+        if reachable:
+            break
+        time.sleep(0.4)
     power = tv.power_state() if reachable else None
+    if not reachable and previous is not None and previous.get("was_on"):
+        log.info("TV not answering right now, but angelo already knows it was on: keeping that")
+        return False
 
     if previous is not None and previous.get("was_on") is False:
         # angelo re-run without 'off' while it manages a TV that was off: keep that memory,
@@ -276,9 +311,13 @@ def restore_tv(tv, log):
         log.info("Restore: TV not reachable, nothing to do")
         return
     tv.set_ambilight_mode("internal")
-    if state is not None and state.get("style"):
-        tv.post("ambilight/currentconfiguration", state["style"])
-        log.info("Restore: Ambilight style back to %s", state["style"])
+    current = tv.get("ambilight/currentconfiguration")
+    style = (state or {}).get("style")
+    if not style and (current.get("isExpert") or current.get("menuSetting") == "PTA_LOUNGE"):
+        style = FALLBACK_STYLE      # angelo's music color is still on, but the original wasn't saved
+    if style:
+        tv.post("ambilight/currentconfiguration", style)
+        log.info("Restore: Ambilight style back to %s", style)
     if state is not None and not state.get("was_on", True):
         tv.set_ambilight_power(False)
         if tv.screen_is_on():

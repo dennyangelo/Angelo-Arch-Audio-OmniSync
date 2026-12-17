@@ -10,7 +10,7 @@ Run `angelo box <color>` and everything fires up in one go:
 
 1. Connects directly to your Bluetooth speaker (`box`) or headphones (`koptelefoon`), or any other output you add yourself.
 2. Turns on your **Govee H6125** LED strip over **BLE** and switches it to the chosen audio-reactive color preset.
-3. Makes your **Philips Ambilight TV** follow the music. This TV refuses free colors over its API, so angelo drives its built-in color styles: **idle** = the style that fits your color (the TV animates it slowly itself), **kicks** = a short white flash on every kick of a real kick pattern, **hard parts** = fast red / green / blue / white flashing (on every kick and halfway in between). `angelo ambi off` puts your own Ambilight style back.
+3. Makes your **Philips Ambilight TV** follow the music **in your chosen color** (via the TV's expert `MANUAL_HUE` color; this TV refuses the normal manual mode): **idle** = your color, softly breathing with the music plus the TV's own slow drift; **kicks** = a brighter, whiter flash of your color on every kick; **hard parts** = a new full-power color every half beat (your color / rainbow / white). Flashes are fired on the **predicted** kick (measured BPM grid) minus the TV's ~0.1 s delay, so they land on the beat. `angelo ambi off` puts your own Ambilight style back.
    * **TV already on:** the screen stays on, only the Ambilight follows the music.
    * **TV off:** only the Ambilight lights up (Lounge Light), the screen stays off. *(Wakes it over the network with Wake-on-LAN if needed. Make sure your TV is hooked up with an ethernet cable.)*
    * `angelo off` puts the TV back exactly how it was.
@@ -160,7 +160,7 @@ Everything you'd want to tweak is in [`config/angelo/settings.conf`](config/ange
 * **Mouse:** Logitech G502 X PLUS Wireless (`g502-x-plus`, OpenRGB ID `0`, 8 pixels)
 * **Motherboard:** ASRock B650M Pro RS WiFi (`asrock-b650m-pro-rs`, OpenRGB ID `2`, 1 pixel)
 * **LED Strip:** Govee H6125 (Bluetooth LE via `bleak`)
-* **TV:** Philips 55PUS6262 Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` (Ambilight driven via its color styles by `fx_director.py`), IPs `192.168.2.30` / `192.168.2.20`)
+* **TV:** Philips 55PUS6262 Ambilight TV (Wake-on-LAN over ethernet, JointSpace API port `1925` (Ambilight colors driven by `fx_director.py --philips`), IPs `192.168.2.30` / `192.168.2.20`)
 * **Audio outputs:**
   * `koptelefoon`: DT 770 Pro (Ryzen HD Audio, `10_00.6` analog stereo)
   * `box`: Bluetooth speaker (`40:C1:F6:92:40:F6`)

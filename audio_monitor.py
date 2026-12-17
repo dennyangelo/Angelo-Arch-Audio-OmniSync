@@ -92,8 +92,10 @@ class AudioLevelMonitor:
     KICK_MIN_GAP = 0.2            # s, max ~300 BPM
     KICK_TONAL_GATE = 0.72        # above this the music is mostly notes (piano, vocals): be strict
     KICK_MIN_RISE = 0.25          # log-energy jump of the deep band
+    KICK_MELODIC = 0.6            # tonality above this: confirm kicks by their fast fade
     KICK_DECAY = 0.9              # log drop from the peak that confirms a kick...
-    KICK_CONFIRM_SECONDS = 0.17   # ...within this time and staying down (kicks are short, notes ring)
+    KICK_CONFIRM_SECONDS = 0.16   # ...within this time
+    KICK_NOTES_ONLY = 0.86        # tonality: piano+vocals ~0.92-0.98, EDM drums ~0.3-0.6, kicks under piano ~0.8
     KICK_LOUD_RANGE = 1.6         # within ~5x of the loudest low end of the last 3 s (no quiet blips)
     KICK_DEEP_SHARE = 0.08        # the low end must carry a real part of ALL energy (vocals: ~0)
 
@@ -109,9 +111,9 @@ class AudioLevelMonitor:
         self._deep_env = deque(maxlen=190)    # ~3 s of deep-band rises
         self._deep_levels = deque(maxlen=190)
         self._deep_loud = 0.0
-        self._pending = None
         self._tonal_ema = 0.0
         self._last_kick = -10.0
+        self._pending = None
         self.levels.update({"kick_seq": 0, "kick_time": 0.0, "kick_cand_seq": 0})
 
     def process_chunk(self, samples, now):
@@ -175,29 +177,32 @@ class AudioLevelMonitor:
         if self._chunk_no % 8 == 0 and len(self._deep_levels) > 60:
             levels = sorted(self._deep_levels)
             self._deep_loud = levels[int(len(levels) * 0.9)]
-        # Confirm a candidate: a kick's low end dies fast (~0.1 s), a piano/bass note keeps ringing.
-        # It must not bounce right back up: two ringing bass notes beat against each other and dip too.
         if self._pending is not None:
-            start, peak, dropped = self._pending
-            age = now - start
-            if age <= 0.05:
-                self._pending = (start, max(peak, deep), False)
-            elif dropped and peak - deep < self.KICK_DECAY - 0.75:
-                self._pending = None          # fully back up: beating notes, not a kick
-            elif age >= self.KICK_CONFIRM_SECONDS:
-                self._pending = None
-                if dropped:
-                    self._last_kick = start
-                    self.levels["kick_seq"] += 1
-                    self.levels["kick_time"] = start
+            start, peak = self._pending
+            if now - start <= 0.05:
+                self._pending = (start, max(peak, deep))
             elif peak - deep >= self.KICK_DECAY:
-                self._pending = (start, peak, True)
-        if (self._pending is None and rms > 0.0015 and deep_rise >= threshold and deep_rise >= 1.2 * mid_rise
+                self._pending = None
+                self.levels["kick_seq"] += 1
+                self.levels["kick_time"] = start
+            elif now - start >= self.KICK_CONFIRM_SECONDS:
+                self._pending = None          # still ringing: a note, not a kick
+        notes_only = self._tonal_ema >= self.KICK_NOTES_ONLY   # piano / singing / pads: no drums at all
+        if (rms > 0.0015 and not notes_only and deep_rise >= threshold and deep_rise >= 1.2 * mid_rise
                 and deep >= self._deep_loud - self.KICK_LOUD_RANGE
                 and deep_sq >= self.KICK_DEEP_SHARE * sum_sq
                 and now - self._last_kick >= self.KICK_MIN_GAP):
-            self._pending = (now, deep, False)
-            self.levels["kick_cand_seq"] += 1     # instant (unconfirmed) kick: for low-latency flashes
+            self._last_kick = now
+            self.levels["kick_cand_seq"] += 1
+            if self._tonal_ema < self.KICK_MELODIC:
+                # Drum-heavy music: count it right away (no delay). Hardstyle tails ring long,
+                # so no fade test here; the pattern check decides if it's really drums.
+                self.levels["kick_seq"] += 1
+                self.levels["kick_time"] = now
+            else:
+                # Melodic music (piano, vocals): only a hit whose low end dies fast is a kick;
+                # piano bass notes keep ringing.
+                self._pending = (now, deep)
 
         if rms > 0.0015:
             self.levels["rms"] = rms
@@ -375,6 +380,18 @@ class BeatTracker:
             return any(abs(i - med * f) <= tolerance * med * f for f in (0.5, 1.0, 2.0))
         return all(fits(i) for i in intervals)
 
+    def kicks_match_bpm(self, now, tolerance=0.1):
+        """Fast path: the last 3 kick intervals each match the measured beat (or half / double
+        of it). With a confident tempo that's enough proof after just 4 kicks."""
+        if not self.bpm or self.bpm_confidence < 0.6:
+            return False
+        kicks = [t for t in self.kick_timestamps if now - t <= 3.0]
+        if len(kicks) < 4:
+            return False
+        period = 60.0 / self.bpm
+        intervals = [b - a for a, b in zip(kicks[-4:-1], kicks[-3:])]
+        return all(any(abs(i - period * f) <= tolerance * period * f for f in (0.5, 1.0, 2.0)) for i in intervals)
+
     def kicks_on_grid(self, now, window=0.12, needed=0.7):
         """True when most recent kicks land on the beat grid of the measured BPM (same phase),
         so one stray piano/vocal hit in between doesn't break it. Random hits don't line up."""
@@ -390,6 +407,31 @@ class BeatTracker:
             hits = sum(1 for p in phases if min(abs(p - ref), 1 - abs(p - ref)) <= window)
             best = max(best, hits)
         return best >= needed * len(kicks)
+
+    def beat_grid(self, now):
+        """(phase time, period) of the kick grid: the measured BPM, aligned to where the recent
+        kicks actually landed. None without a confident tempo and a regular kick pattern.
+        Used to fire flashes slightly BEFORE the next kick, so slow devices (the TV) land on it."""
+        if not self.bpm or self.bpm_confidence < 0.5 or not self.kicks_regular:
+            return None
+        period = 60.0 / self.bpm
+        kicks = [t for t in self.kick_timestamps if now - t <= 4.0]
+        if len(kicks) < 3:
+            return None
+        x = sum(math.cos(2 * math.pi * (t % period) / period) for t in kicks)
+        y = sum(math.sin(2 * math.pi * (t % period) / period) for t in kicks)
+        phase = (math.atan2(y, x) / (2 * math.pi)) % 1.0 * period
+        return phase, period
+
+    def next_on_grid(self, now, subdivision=1):
+        """Next grid time after `now` (subdivision 2 = every half beat), or None."""
+        grid = self.beat_grid(now)
+        if grid is None:
+            return None
+        phase, period = grid
+        step = period / subdivision
+        base = now - ((now - phase) % step)
+        return base + step, step
 
     def rising_for(self, now):
         """Seconds the music has been getting louder (0 if it isn't)."""
@@ -433,7 +475,7 @@ class BeatTracker:
 
         recent_kicks = sum(1 for t in valid_kicks if (now - t) <= 1.6)
         self.recent_kicks = recent_kicks
-        self.kicks_regular = self.regular_kicks(now) or self.kicks_on_grid(now)
+        self.kicks_regular = self.regular_kicks(now) or self.kicks_on_grid(now) or self.kicks_match_bpm(now)
         if active:
             # Same intensity formula as the Govee bridge, smoothed into 'activity'.
             rel_vol = min(1.0, max(0.0, (real_rms - self.ema_rms * 0.55) / max(0.04, self.ema_rms * 0.85)))

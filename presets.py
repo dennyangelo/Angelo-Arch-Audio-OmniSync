@@ -18,7 +18,7 @@ ADDING A PRESET
 import time
 
 from angelo_common import LedFxError, ledfx_request, rgb_to_hex, set_virtual_effect
-from philips_tv import FLASH_CYCLE, HOME_STYLE, STYLE_RED, STYLE_WHITE
+import colorsys
 
 MAX_GRADIENT_ROLL = 10.0  # LedFx schema maximum
 
@@ -152,34 +152,55 @@ class Preset:
     def on_frame(self, ctx, tempo_mult, climax_level, kick_onset, now):
         raise NotImplementedError
 
-    # --- TV Ambilight (via its built-in color styles, see philips_tv.AmbilightStyles) ----------
-    TV_KICK_FLASH_SECONDS = 0.14
+    # --- TV Ambilight (any color, see philips_tv.AmbilightColor) --------------------------------
+    TV_FLASH_SECONDS = 0.11
 
     def tv_frame(self, ctx, mode, now, beat_seconds=0.47):
-        """mode: 'idle' = home style (the TV animates it slowly itself, no blinking),
-        'kicks' = short white flash on every kick of a real kick pattern,
-        'flash' = hard parts: a new color on every kick AND halfway to the next one."""
+        """mode 'idle'  = your color, softly breathing with the music + the TV's own slow drift;
+        'kicks' = a bright, whiter flash of your color on every kick;
+        'flash' = hard parts: a new color (your color / rainbow / white) on every kick AND every
+        half beat, dark in between. Flashes are fired on the PREDICTED kick (BPM grid) minus the
+        TV's delay, so they land on the beat; without a grid they follow the live kick detector."""
         tv = getattr(ctx, "tv_styles", None)
         beats = getattr(ctx, "beats", None)
         if tv is None or beats is None:
             return
-        home = HOME_STYLE.get(ctx.color_name, STYLE_RED)
-        state = self.__dict__.setdefault("_tv", {"flash_until": 0.0, "index": 0, "half_due": None})
+        st = self.__dict__.setdefault("_tv", {"fired_for": 0.0, "flash_until": 0.0, "index": 0, "level": 0.5})
+        r, g, b = (c / 255.0 for c in ctx.palette[1])
+        hue_f, sat_f, _v = colorsys.rgb_to_hsv(r, g, b)
+        hue, sat = hue_f * 255, max(150, sat_f * 255)
+        st["level"] += (min(1.0, beats.activity * 1.4) - st["level"]) * 0.05
+
         if mode == "idle":
-            tv.set(home)
+            if now - st.get("idle_sent", 0.0) >= 0.5:      # gentle: at most 2 updates/s
+                st["idle_sent"] = now
+                tv.set(hue, sat, round((70 + 130 * st["level"]) / 30) * 30, delta=(6, 25, 50), speed=25)
             return
+
+        fire = False
+        target = beats.next_on_grid(now, 2 if mode == "flash" else 1)
+        if target is not None:
+            when, step = target
+            if now >= when - tv.LATENCY and abs(when - st["fired_for"]) > step * 0.5:
+                fire, st["fired_for"] = True, when
+        elif beats.kick_candidate:
+            fire = True
+        if fire:
+            st["flash_until"] = now + tv.LATENCY + self.TV_FLASH_SECONDS
+            st["index"] += 1
+        flashing = now < st["flash_until"]
+
         if mode == "kicks":
-            if beats.kick_candidate:
-                state["flash_until"] = now + self.TV_KICK_FLASH_SECONDS
-            tv.set(STYLE_WHITE if now < state["flash_until"] else home)
+            if flashing:
+                tv.set(hue, sat * 0.55, 255)                 # brighter + whiter: your color, punched
+            else:
+                tv.set(hue, sat, 110, delta=(4, 15, 30), speed=40)
             return
-        if beats.kick_candidate:                       # flash
-            state["index"] = (state["index"] + 1) % len(FLASH_CYCLE)
-            state["half_due"] = now + beat_seconds / 2
-        elif state["half_due"] is not None and now >= state["half_due"]:
-            state["half_due"] = None
-            state["index"] = (state["index"] + 1) % len(FLASH_CYCLE)
-        tv.set(FLASH_CYCLE[state["index"]])
+        # flash: a new full-power color every half beat: your color, rainbow, your color, white, ...
+        # (one request per change: this TV can't take more than ~6 changes/s reliably)
+        cycle = [(hue, sat), ((hue + 85) % 256, 255), (hue, sat), (0, 0), (hue, sat), ((hue + 170) % 256, 255)]
+        c_hue, c_sat = cycle[st["index"] % len(cycle)]
+        tv.set(c_hue, c_sat, 255)
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +366,7 @@ class DynamicPreset(Preset):
         enter_bpm = max(110.0, min(175.0, self.EXTREME_ENTER_BPM - 15.0 * (d - 1.0)))
         return {
             "leave_calm_activity": min(0.95, self.LEAVE_CALM_ACTIVITY / d),
-            "drums_hold": 1.5 * d,
+            "drums_hold": 2.0 * d,     # one missed / irregular kick doesn't drop the beat
             "calm_seconds": self.SECONDS_WITHOUT_KICKS_FOR_CALM * d,
             "enter_bpm": enter_bpm,
             "exit_bpm": enter_bpm - (self.EXTREME_ENTER_BPM - self.EXTREME_EXIT_BPM),

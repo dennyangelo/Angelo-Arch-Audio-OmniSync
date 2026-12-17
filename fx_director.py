@@ -79,8 +79,8 @@ def main():
         log.warning("Could not set opacity %.0f%%: %s", args.opacity * 100, exc)
     ctx.tv_styles = None
     if args.philips:
-        from philips_tv import AmbilightStyles, PhilipsTV
-        ctx.tv_styles = AmbilightStyles(PhilipsTV.from_settings(log, settings), log).start(
+        from philips_tv import AmbilightColor, PhilipsTV
+        ctx.tv_styles = AmbilightColor(PhilipsTV.from_settings(log, settings), log).start(
             settings.getboolean("tv", "screen_off_if_tv_was_off", fallback=True))
     preset = create_preset(args.preset)
     log.info("Starting preset=%s color=%s bg=%s(%s @ %.2f) speed=%.2f detect=%.2f opacity=%.2f desk=%s tv=%s",
